@@ -1,6 +1,8 @@
 package com.fitstudy.app.ui.onboarding
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -28,11 +31,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.fitstudy.app.ui.components.ProCard
 import com.fitstudy.app.ui.components.parseDoubleDe
 import com.fitstudy.app.ui.components.parseIntSafe
 import com.fitstudy.app.ui.components.parseLocalDateFlexible
+import com.fitstudy.app.ui.theme.fitStudyAccents
 import com.fitstudy.shared.domain.profile.ActivityLevel
 import com.fitstudy.shared.domain.profile.GoalType
 import com.fitstudy.shared.domain.profile.Sex
@@ -45,6 +54,7 @@ fun OnboardingScreen(
     onSubmit: (UserProfile) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val accents = MaterialTheme.fitStudyAccents
     var birthDateInput by remember { mutableStateOf("") }
     var selectedSex by remember { mutableStateOf(Sex.MALE) }
     var heightInput by remember { mutableStateOf("180") }
@@ -57,156 +67,141 @@ fun OnboardingScreen(
 
     val displayedError = localValidationError ?: errorMessage
 
-    Surface(modifier = modifier.fillMaxSize()) {
+    Surface(
+        modifier = modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 24.dp),
+                .padding(horizontal = 20.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                text = "Willkommen bei FitStudy",
-                style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = "100 % offline, privat und werbefrei. Richte kurz dein Profil ein, damit Kalorien, Makros, Wasserbedarf und dein Wochenziel passen. Nutzung ab 16 Jahren.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            OutlinedTextField(
-                value = birthDateInput,
-                onValueChange = {
-                    birthDateInput = it
-                    localValidationError = null
-                },
-                label = { Text("Geburtsdatum (JJJJ-MM-TT oder TT.MM.JJJJ)") },
-                placeholder = { Text("JJJJ-MM-TT") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Text("Geschlecht", style = MaterialTheme.typography.labelLarge)
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+            // Athletic Welcome Hero Banner
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Brush.linearGradient(listOf(accents.heroStart, accents.heroEnd)))
+                    .padding(20.dp)
             ) {
-                FilterChip(
-                    selected = selectedSex == Sex.MALE,
-                    onClick = { selectedSex = Sex.MALE },
-                    label = { Text("Männlich") }
-                )
-                FilterChip(
-                    selected = selectedSex == Sex.FEMALE,
-                    onClick = { selectedSex = Sex.FEMALE },
-                    label = { Text("Weiblich") }
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "FITSTUDY · v1.1",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accents.training,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Training, Ernährung & Studium in einer App",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = "100 % offline, privat und kostenlos. Richte dein Profil ein (Nutzung ab 16 Jahren).",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFFD8E4EA)
+                    )
+                }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            ProCard {
                 OutlinedTextField(
-                    value = heightInput,
-                    onValueChange = { heightInput = it },
-                    label = { Text("Größe (cm)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    value = birthDateInput,
+                    onValueChange = {
+                        birthDateInput = it
+                        localValidationError = null
+                    },
+                    label = { Text("Geburtsdatum (JJJJ-MM-TT oder TT.MM.JJJJ)") },
+                    placeholder = { Text("JJJJ-MM-TT") },
                     singleLine = true,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = weightInput,
-                    onValueChange = { weightInput = it },
-                    label = { Text("Gewicht (kg)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-            }
 
-            Text("Aktivitätslevel", style = MaterialTheme.typography.labelLarge)
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                FilterChip(
-                    selected = activityLevel == ActivityLevel.SEDENTARY,
-                    onClick = { activityLevel = ActivityLevel.SEDENTARY },
-                    label = { Text("Wenig") }
-                )
-                FilterChip(
-                    selected = activityLevel == ActivityLevel.LIGHT,
-                    onClick = { activityLevel = ActivityLevel.LIGHT },
-                    label = { Text("Leicht") }
-                )
-                FilterChip(
-                    selected = activityLevel == ActivityLevel.MODERATE,
-                    onClick = { activityLevel = ActivityLevel.MODERATE },
-                    label = { Text("Mittel") }
-                )
-                FilterChip(
-                    selected = activityLevel == ActivityLevel.ACTIVE,
-                    onClick = { activityLevel = ActivityLevel.ACTIVE },
-                    label = { Text("Aktiv") }
-                )
-            }
+                Text("Geschlecht", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilterChip(selected = selectedSex == Sex.MALE, onClick = { selectedSex = Sex.MALE }, label = { Text("Männlich") })
+                    FilterChip(selected = selectedSex == Sex.FEMALE, onClick = { selectedSex = Sex.FEMALE }, label = { Text("Weiblich") })
+                }
 
-            Text("Ziel", style = MaterialTheme.typography.labelLarge)
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                FilterChip(
-                    selected = goal == GoalType.LOSE,
-                    onClick = { goal = GoalType.LOSE },
-                    label = { Text("Abnehmen") }
-                )
-                FilterChip(
-                    selected = goal == GoalType.MAINTAIN,
-                    onClick = { goal = GoalType.MAINTAIN },
-                    label = { Text("Halten") }
-                )
-                FilterChip(
-                    selected = goal == GoalType.GAIN,
-                    onClick = { goal = GoalType.GAIN },
-                    label = { Text("Aufbau") }
-                )
-            }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedTextField(
+                        value = heightInput,
+                        onValueChange = { heightInput = it },
+                        label = { Text("Größe (cm)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = weightInput,
+                        onValueChange = { weightInput = it },
+                        label = { Text("Gewicht (kg)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedTextField(
-                    value = weeklyTrainingInput,
-                    onValueChange = { weeklyTrainingInput = it },
-                    label = { Text("Training/Woche (1–7)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = sleepTargetInput,
-                    onValueChange = { sleepTargetInput = it },
-                    label = { Text("Schlafziel (Std.)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
+                Text("Aktivitätslevel", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(selected = activityLevel == ActivityLevel.SEDENTARY, onClick = { activityLevel = ActivityLevel.SEDENTARY }, label = { Text("Wenig") })
+                    FilterChip(selected = activityLevel == ActivityLevel.LIGHT, onClick = { activityLevel = ActivityLevel.LIGHT }, label = { Text("Leicht") })
+                    FilterChip(selected = activityLevel == ActivityLevel.MODERATE, onClick = { activityLevel = ActivityLevel.MODERATE }, label = { Text("Mittel") })
+                    FilterChip(selected = activityLevel == ActivityLevel.ACTIVE, onClick = { activityLevel = ActivityLevel.ACTIVE }, label = { Text("Aktiv") })
+                }
+
+                Text("Ziel", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilterChip(selected = goal == GoalType.LOSE, onClick = { goal = GoalType.LOSE }, label = { Text("Abnehmen") })
+                    FilterChip(selected = goal == GoalType.MAINTAIN, onClick = { goal = GoalType.MAINTAIN }, label = { Text("Halten") })
+                    FilterChip(selected = goal == GoalType.GAIN, onClick = { goal = GoalType.GAIN }, label = { Text("Aufbau") })
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedTextField(
+                        value = weeklyTrainingInput,
+                        onValueChange = { weeklyTrainingInput = it },
+                        label = { Text("Training/Wo. (1–7)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = sleepTargetInput,
+                        onValueChange = { sleepTargetInput = it },
+                        label = { Text("Schlafziel (Std.)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
 
             if (displayedError != null) {
                 Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer
-                    ),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
@@ -218,7 +213,6 @@ fun OnboardingScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
             Button(
                 onClick = {
                     val birthDate = parseLocalDateFlexible(birthDateInput)
@@ -255,16 +249,18 @@ fun OnboardingScreen(
                         }
                     }
                 },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
             ) {
-                Text("Profil speichern & starten")
+                Text("Profil speichern & starten", fontWeight = FontWeight.Bold)
             }
 
             Text(
                 text = "Hinweis: Alle Daten und Fotos bleiben ausschließlich lokal auf deinem Gerät.",
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = accents.mutedText
             )
+            Spacer(Modifier.height(8.dp))
         }
     }
 }

@@ -75,6 +75,9 @@ class WorkoutPomodoroForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var countdownJob: Job? = null
+    private var activeWorkoutLiveTitle: String? = null
+    private var activeWorkoutChronometerBaseMillis: Long = 0L
+    private var activeWorkoutPaused: Boolean = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -82,11 +85,62 @@ class WorkoutPomodoroForegroundService : Service() {
         ensureNotificationChannel(this)
 
         when (intent?.action) {
+            ACTION_START_WORKOUT_LIVE -> {
+                val title = intent.getStringExtra(EXTRA_WORKOUT_TITLE)
+                    ?.trim()
+                    ?.takeIf(String::isNotEmpty)
+                    ?: "Live-Training"
+                val baseMillis = intent.getLongExtra(
+                    EXTRA_WORKOUT_BASE_EPOCH_MILLIS,
+                    System.currentTimeMillis()
+                )
+                val paused = intent.getBooleanExtra(EXTRA_WORKOUT_PAUSED, false)
+                activeWorkoutLiveTitle = title
+                activeWorkoutChronometerBaseMillis = baseMillis
+                activeWorkoutPaused = paused
+                val notification = buildLiveWorkoutNotification(
+                    context = this,
+                    title = title,
+                    chronometerBaseEpochMillis = baseMillis,
+                    isPaused = paused
+                )
+                if (countdownJob == null) {
+                    startForegroundWithNotification(notification, WORKOUT_LIVE_NOTIFICATION_ID)
+                } else {
+                    updateNotification(WORKOUT_LIVE_NOTIFICATION_ID, notification)
+                }
+                return START_REDELIVER_INTENT
+            }
+
+            ACTION_STOP_WORKOUT_LIVE -> {
+                activeWorkoutLiveTitle = null
+                NotificationManagerCompat.from(this).cancel(WORKOUT_LIVE_NOTIFICATION_ID)
+                if (countdownJob == null) {
+                    stopForegroundCompat()
+                    stopSelf()
+                }
+                return START_NOT_STICKY
+            }
+
             ACTION_PAUSE -> {
                 countdownJob?.cancel()
                 countdownJob = null
-                stopForegroundCompat()
-                stopSelf()
+                val workoutTitle = activeWorkoutLiveTitle
+                if (workoutTitle != null) {
+                    NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID)
+                    startForegroundWithNotification(
+                        buildLiveWorkoutNotification(
+                            context = this,
+                            title = workoutTitle,
+                            chronometerBaseEpochMillis = activeWorkoutChronometerBaseMillis,
+                            isPaused = activeWorkoutPaused
+                        ),
+                        WORKOUT_LIVE_NOTIFICATION_ID
+                    )
+                } else {
+                    stopForegroundCompat()
+                    stopSelf()
+                }
                 return START_NOT_STICKY
             }
 
@@ -94,8 +148,21 @@ class WorkoutPomodoroForegroundService : Service() {
                 countdownJob?.cancel()
                 countdownJob = null
                 NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID)
-                stopForegroundCompat()
-                stopSelf()
+                val workoutTitle = activeWorkoutLiveTitle
+                if (workoutTitle != null) {
+                    startForegroundWithNotification(
+                        buildLiveWorkoutNotification(
+                            context = this,
+                            title = workoutTitle,
+                            chronometerBaseEpochMillis = activeWorkoutChronometerBaseMillis,
+                            isPaused = activeWorkoutPaused
+                        ),
+                        WORKOUT_LIVE_NOTIFICATION_ID
+                    )
+                } else {
+                    stopForegroundCompat()
+                    stopSelf()
+                }
                 return START_NOT_STICKY
             }
 
@@ -153,8 +220,23 @@ class WorkoutPomodoroForegroundService : Service() {
             if (remaining <= 0) {
                 notifyCompletion(state.kind, state.label)
                 triggerCompletionVibration()
-                stopForegroundCompat()
-                stopSelf()
+                countdownJob = null
+                val workoutTitle = activeWorkoutLiveTitle
+                if (workoutTitle != null) {
+                    NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID)
+                    startForegroundWithNotification(
+                        buildLiveWorkoutNotification(
+                            context = this,
+                            title = workoutTitle,
+                            chronometerBaseEpochMillis = activeWorkoutChronometerBaseMillis,
+                            isPaused = activeWorkoutPaused
+                        ),
+                        WORKOUT_LIVE_NOTIFICATION_ID
+                    )
+                } else {
+                    stopForegroundCompat()
+                    stopSelf()
+                }
                 return
             }
 
@@ -171,16 +253,19 @@ class WorkoutPomodoroForegroundService : Service() {
         }
     }
 
-    private fun startForegroundWithNotification(notification: Notification) {
+    private fun startForegroundWithNotification(
+        notification: Notification,
+        notificationId: Int = NOTIFICATION_ID
+    ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceCompat.startForeground(
                 this,
-                NOTIFICATION_ID,
+                notificationId,
                 notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             )
         } else {
-            startForeground(NOTIFICATION_ID, notification)
+            startForeground(notificationId, notification)
         }
     }
 
@@ -252,15 +337,21 @@ class WorkoutPomodoroForegroundService : Service() {
         const val CHANNEL_ID = "fitstudy_timers"
         const val NOTIFICATION_ID = 5001
         const val COMPLETION_NOTIFICATION_ID = 5002
+        const val WORKOUT_LIVE_NOTIFICATION_ID = 5003
 
         const val ACTION_START = "com.fitstudy.app.action.TIMER_START"
         const val ACTION_PAUSE = "com.fitstudy.app.action.TIMER_PAUSE"
         const val ACTION_CANCEL = "com.fitstudy.app.action.TIMER_CANCEL"
+        const val ACTION_START_WORKOUT_LIVE = "com.fitstudy.app.action.WORKOUT_LIVE_START"
+        const val ACTION_STOP_WORKOUT_LIVE = "com.fitstudy.app.action.WORKOUT_LIVE_STOP"
 
         const val EXTRA_KIND = "extra_timer_kind"
         const val EXTRA_LABEL = "extra_timer_label"
         const val EXTRA_DURATION_SECONDS = "extra_timer_duration_seconds"
         const val EXTRA_TARGET_END_EPOCH_MILLIS = "extra_timer_target_end_epoch_millis"
+        const val EXTRA_WORKOUT_TITLE = "extra_workout_title"
+        const val EXTRA_WORKOUT_BASE_EPOCH_MILLIS = "extra_workout_base_epoch_millis"
+        const val EXTRA_WORKOUT_PAUSED = "extra_workout_paused"
 
         private const val CHANNEL_NAME = "Trainings- & Lern-Timer"
         private const val CHANNEL_DESCRIPTION = "Live-Countdown für Satzpausen, Warm-up und Pomodoro-Fokus"
@@ -294,6 +385,40 @@ class WorkoutPomodoroForegroundService : Service() {
                 action = ACTION_CANCEL
                 putExtra(EXTRA_KIND, kind.name)
             }
+
+        fun buildStartLiveWorkoutIntent(
+            context: Context,
+            title: String,
+            chronometerBaseEpochMillis: Long,
+            isPaused: Boolean
+        ): Intent = Intent(context, WorkoutPomodoroForegroundService::class.java).apply {
+            action = ACTION_START_WORKOUT_LIVE
+            putExtra(EXTRA_WORKOUT_TITLE, title)
+            putExtra(EXTRA_WORKOUT_BASE_EPOCH_MILLIS, chronometerBaseEpochMillis)
+            putExtra(EXTRA_WORKOUT_PAUSED, isPaused)
+        }
+
+        fun buildStopLiveWorkoutIntent(context: Context): Intent =
+            Intent(context, WorkoutPomodoroForegroundService::class.java).apply {
+                action = ACTION_STOP_WORKOUT_LIVE
+            }
+
+        internal fun buildLiveWorkoutNotification(
+            context: Context,
+            title: String,
+            chronometerBaseEpochMillis: Long,
+            isPaused: Boolean
+        ): Notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle(if (isPaused) "$title (Pausiert)" else "Live-Training: $title")
+            .setContentText(if (isPaused) "Tippe in FitStudy zum Fortsetzen." else "Aktive Trainingssession läuft")
+            .setWhen(chronometerBaseEpochMillis)
+            .setUsesChronometer(!isPaused)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
 
         internal fun parseTimerKind(raw: String?): TimerKind =
             raw?.let { name -> TimerKind.entries.firstOrNull { it.name == name } }

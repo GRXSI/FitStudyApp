@@ -55,6 +55,16 @@ class MainActivity : FragmentActivity() {
     private var ghostCameraActive by mutableStateOf(false)
     private var ghostCameraPose by mutableStateOf(PhotoPose.FRONT)
     private var ghostOverlayBytes by mutableStateOf<ByteArray?>(null)
+    private var liveScannerActive by mutableStateOf(false)
+    private var poseCounterActive by mutableStateOf(false)
+    private var pendingCameraAction: PendingCameraAction = PendingCameraAction.NONE
+
+    private enum class PendingCameraAction {
+        NONE,
+        LIVE_SCANNER,
+        POSE_COUNTER,
+        LEGACY_LABEL
+    }
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -208,6 +218,38 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
+            var hadActiveWorkout by androidx.compose.runtime.remember { mutableStateOf(false) }
+            LaunchedEffect(
+                uiState.activeWorkout?.title,
+                uiState.activeWorkout?.startedAtEpochMillis,
+                uiState.activeWorkout?.accumulatedActiveSeconds,
+                uiState.activeWorkout?.pausedAtEpochMillis
+            ) {
+                val active = uiState.activeWorkout
+                if (active != null) {
+                    hadActiveWorkout = true
+                    val baseMillis = System.currentTimeMillis() - (uiState.activeWorkoutElapsedSeconds * 1_000L)
+                    runCatching {
+                        ContextCompat.startForegroundService(
+                            applicationContext,
+                            WorkoutPomodoroForegroundService.buildStartLiveWorkoutIntent(
+                                context = applicationContext,
+                                title = active.title,
+                                chronometerBaseEpochMillis = baseMillis,
+                                isPaused = active.isPaused
+                            )
+                        )
+                    }
+                } else if (hadActiveWorkout) {
+                    hadActiveWorkout = false
+                    runCatching {
+                        applicationContext.startService(
+                            WorkoutPomodoroForegroundService.buildStopLiveWorkoutIntent(applicationContext)
+                        )
+                    }
+                }
+            }
+
             Box(modifier = Modifier.fillMaxSize()) {
                 FitStudyApp(
                     stateHolder = stateHolder,
@@ -217,7 +259,13 @@ class MainActivity : FragmentActivity() {
                         ghostCameraActive = true
                     },
                     onRequestScanLabel = {
-                        ensureCameraAndLaunchLabelScan()
+                        ensureCameraAndRun(PendingCameraAction.LEGACY_LABEL)
+                    },
+                    onOpenLiveScanner = {
+                        ensureCameraAndRun(PendingCameraAction.LIVE_SCANNER)
+                    },
+                    onOpenPoseCounter = {
+                        ensureCameraAndRun(PendingCameraAction.POSE_COUNTER)
                     },
                     onWaterReminderChanged = { enabled ->
                         if (enabled) {
@@ -298,6 +346,36 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                 }
+
+                if (liveScannerActive && !uiState.showLockGate) {
+                    LiveFoodScannerOverlay(
+                        onBarcodeDetected = { code ->
+                            liveScannerActive = false
+                            lifecycleScope.launch {
+                                stateHolder.lookupBarcode(code)
+                            }
+                        },
+                        onNutritionImageCaptured = { bytes ->
+                            liveScannerActive = false
+                            lifecycleScope.launch(Dispatchers.IO) {
+                                stateHolder.scanImageForNutrition(bytes)
+                            }
+                        },
+                        onClose = { liveScannerActive = false }
+                    )
+                }
+
+                if (poseCounterActive && !uiState.showLockGate) {
+                    PoseCameraCounterOverlay(
+                        onApplyReps = { exercise, reps ->
+                            poseCounterActive = false
+                            lifecycleScope.launch {
+                                stateHolder.applyPoseRepsToDraftSet(exercise, reps)
+                            }
+                        },
+                        onClose = { poseCounterActive = false }
+                    )
+                }
             }
         }
     }
@@ -313,6 +391,8 @@ class MainActivity : FragmentActivity() {
         if (!isChangingConfigurations) {
             ghostCameraActive = false
             ghostOverlayBytes = null
+            liveScannerActive = false
+            poseCounterActive = false
             if (::stateHolder.isInitialized) {
                 lifecycleScope.launch(Dispatchers.Main.immediate) {
                     stateHolder.onAppBackgrounded()
@@ -343,22 +423,34 @@ class MainActivity : FragmentActivity() {
     private val cameraForLabelLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        val action = pendingCameraAction
+        pendingCameraAction = PendingCameraAction.NONE
         if (granted) {
-            launchFullResolutionLabelScan()
+            dispatchCameraAction(action)
         } else {
-            stateHolder.reportError("Kamerazugriff wird zum Scannen benötigt.")
+            stateHolder.reportError("Kamerazugriff wird für Scanner & KI-Rep-Zähler benötigt.")
         }
     }
 
-    private fun ensureCameraAndLaunchLabelScan() {
+    private fun ensureCameraAndRun(action: PendingCameraAction) {
         val granted = ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
         if (granted) {
-            launchFullResolutionLabelScan()
+            dispatchCameraAction(action)
         } else {
+            pendingCameraAction = action
             cameraForLabelLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    private fun dispatchCameraAction(action: PendingCameraAction) {
+        when (action) {
+            PendingCameraAction.LIVE_SCANNER -> liveScannerActive = true
+            PendingCameraAction.POSE_COUNTER -> poseCounterActive = true
+            PendingCameraAction.LEGACY_LABEL -> launchFullResolutionLabelScan()
+            PendingCameraAction.NONE -> Unit
         }
     }
 

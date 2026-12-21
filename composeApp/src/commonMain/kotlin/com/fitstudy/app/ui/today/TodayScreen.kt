@@ -2,135 +2,248 @@ package com.fitstudy.app.ui.today
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.fitstudy.app.ui.FitStudyUiState
 import com.fitstudy.app.ui.OverviewPeriod
+import com.fitstudy.app.ui.components.CircularMetricRing
+import com.fitstudy.app.ui.components.CoachHeroCard
+import com.fitstudy.app.ui.components.FitStudyIcons
+import com.fitstudy.app.ui.components.MacroPillBar
+import com.fitstudy.app.ui.components.ProCard
+import com.fitstudy.app.ui.components.SectionHeader
+import com.fitstudy.app.ui.components.StatTile
+import com.fitstudy.app.ui.components.WeeklyActivityBarChart
 import com.fitstudy.app.ui.components.formatDateDe
 import com.fitstudy.app.ui.components.formatOneDecimalDe
+import com.fitstudy.app.ui.theme.fitStudyAccents
+import com.fitstudy.shared.domain.dashboard.CoachQuickAction
 import com.fitstudy.shared.domain.dashboard.StreakStatus
-import kotlin.math.roundToInt
 
+private enum class ChartMetric(val labelDe: String, val unitDe: String) {
+    KCAL("Kalorien", "kcal"),
+    BURNED("Verbrannt", "kcal"),
+    STUDY("Lernzeit", "Min.")
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TodayScreen(
     uiState: FitStudyUiState,
     onAddWater: (Int) -> Unit,
     onSelectPeriod: (OverviewPeriod) -> Unit,
     onNavigateToStudy: () -> Unit,
+    onCoachAction: (CoachQuickAction) -> Unit = {},
+    onStartLiveWorkoutQuick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val accents = MaterialTheme.fitStudyAccents
     val summary = uiState.dashboardSummary
     val targets = summary?.targets
     val consumed = summary?.consumedMacros
-    val waterMl = summary?.waterMl ?: 0
+    val waterMl = summary?.waterMl ?: uiState.dailyWaterMl
     val waterTargetMl = targets?.waterMl ?: 2500
+    val burnedTotal = (summary?.burnedKcalToday ?: uiState.burnedKcalToday) + uiState.activeWorkoutBurnedKcal
+    val consumedKcal = consumed?.kcal ?: uiState.dailyMacros.kcal
+    val targetKcal = targets?.kcal ?: 2200
+    val netKcal = consumedKcal - burnedTotal
+
+    var chartMetric by remember { mutableStateOf(ChartMetric.KCAL) }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text(
-            text = "Heute · ${formatDateDe(summary?.date ?: uiState.today)}",
-            style = MaterialTheme.typography.headlineMedium
-        )
-
-        // Kalorien & Makros
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+        // Header
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = "Heute",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = formatDateDe(summary?.date ?: uiState.today),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = accents.mutedText
+                )
+            }
+            Button(
+                onClick = onStartLiveWorkoutQuick,
+                shape = RoundedCornerShape(14.dp)
             ) {
-                Text("Kalorien & Makros", style = MaterialTheme.typography.titleMedium)
-                val kcalVal = consumed?.kcal ?: 0
-                val kcalGoal = targets?.kcal ?: 2200
-                val kcalProgress = (kcalVal.toFloat() / maxOf(1, kcalGoal)).coerceIn(0f, 1f)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("$kcalVal kcal", style = MaterialTheme.typography.titleLarge)
-                    Text("Ziel: $kcalGoal kcal", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                LinearProgressIndicator(progress = { kcalProgress }, modifier = Modifier.fillMaxWidth())
-
-                MacroProgressRow(
-                    label = "Eiweiß",
-                    currentG = consumed?.proteinGrams ?: 0.0,
-                    targetG = targets?.proteinGrams ?: 130
-                )
-                MacroProgressRow(
-                    label = "Kohlenhydrate",
-                    currentG = consumed?.carbsGrams ?: 0.0,
-                    targetG = targets?.carbsGrams ?: 240
-                )
-                MacroProgressRow(
-                    label = "Fett",
-                    currentG = consumed?.fatGrams ?: 0.0,
-                    targetG = targets?.fatGrams ?: 70
-                )
-                if (targets?.wasClampedForSafety == true) {
-                    Text(
-                        text = "Sicherheitshinweis: Kalorienziel wurde auf das gesunde Mindestniveau begrenzt.",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.tertiary
-                    )
-                }
+                Text(if (uiState.activeWorkout != null) "Live-Session" else "+ Live-Training")
             }
         }
 
-        // Wasser
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+        // Smart Study x Fitness Coach Hero
+        summary?.coachAdvice?.let { advice ->
+            CoachHeroCard(
+                advice = advice,
+                onActionClick = { onCoachAction(advice.quickAction) }
+            )
+        }
+
+        // Energie & Makros Hero Card
+        ProCard(accentBorder = accents.nutrition) {
+            SectionHeader(
+                title = "Energie & Makros",
+                subtitle = "Tagesziel: $targetKcal kcal",
+                icon = FitStudyIcons.Flame,
+                accentColor = accents.nutrition
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Wasser", style = MaterialTheme.typography.titleMedium)
-                    Text("$waterMl / $waterTargetMl ml", style = MaterialTheme.typography.titleMedium)
-                }
-                LinearProgressIndicator(
-                    progress = { (waterMl.toFloat() / maxOf(1, waterTargetMl)).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth()
+                CircularMetricRing(
+                    progress = consumedKcal.toFloat() / maxOf(1, targetKcal).toFloat(),
+                    valueText = "$consumedKcal",
+                    labelText = "von $targetKcal kcal",
+                    accentColor = accents.nutrition,
+                    size = 122.dp,
+                    strokeWidth = 11.dp
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Button(
-                        onClick = { onAddWater(250) },
-                        modifier = Modifier.weight(1f)
+                    StatTile(
+                        label = "Verbrannt",
+                        value = "~$burnedTotal kcal",
+                        sublabel = if (uiState.activeWorkout != null) "inkl. Live-Session" else "Heutige Trainings",
+                        accentColor = accents.training,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    StatTile(
+                        label = "Netto-Bilanz",
+                        value = "$netKcal kcal",
+                        sublabel = "Gegessen − Verbrannt",
+                        accentColor = accents.nutrition,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                MacroPillBar(
+                    label = "Eiweiß",
+                    currentG = consumed?.proteinGrams ?: 0.0,
+                    targetG = targets?.proteinGrams ?: 130,
+                    accentColor = accents.training,
+                    modifier = Modifier.weight(1f)
+                )
+                MacroPillBar(
+                    label = "Kohlenhydrate",
+                    currentG = consumed?.carbsGrams ?: 0.0,
+                    targetG = targets?.carbsGrams ?: 240,
+                    accentColor = accents.nutrition,
+                    modifier = Modifier.weight(1f)
+                )
+                MacroPillBar(
+                    label = "Fett",
+                    currentG = consumed?.fatGrams ?: 0.0,
+                    targetG = targets?.fatGrams ?: 70,
+                    accentColor = accents.study,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            if (targets?.wasClampedForSafety == true) {
+                Text(
+                    text = "Sicherheitshinweis: Kalorienziel wurde auf das gesunde Mindestniveau begrenzt.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = accents.nutrition
+                )
+            }
+        }
+
+        // Hydration Card
+        ProCard(accentBorder = accents.water) {
+            SectionHeader(
+                title = "Hydration",
+                subtitle = "$waterMl / $waterTargetMl ml",
+                icon = FitStudyIcons.WaterDrop,
+                accentColor = accents.water
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CircularMetricRing(
+                    progress = waterMl.toFloat() / maxOf(1, waterTargetMl).toFloat(),
+                    valueText = "${((waterMl.toFloat() / maxOf(1, waterTargetMl)) * 100f).toInt().coerceIn(0, 999)}%",
+                    labelText = "$waterMl ml",
+                    accentColor = accents.water,
+                    size = 86.dp,
+                    strokeWidth = 9.dp
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("+250 ml")
+                        Button(
+                            onClick = { onAddWater(250) },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("+250 ml")
+                        }
+                        OutlinedButton(
+                            onClick = { onAddWater(500) },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("+500 ml")
+                        }
                     }
-                    OutlinedButton(
-                        onClick = { onAddWater(500) },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("+500 ml")
-                    }
+                    Text(
+                        text = if (waterMl >= waterTargetMl) "Tagesziel erreicht!" else "Noch ${waterTargetMl - waterMl} ml bis Tagesziel",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accents.mutedText
+                    )
                 }
             }
         }
@@ -140,188 +253,214 @@ fun TodayScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            StreakCard(
+            StreakProCard(
                 title = "Training",
                 streak = summary?.workoutStreak,
                 detail = "${summary?.workoutsTodayCount ?: 0} heute",
+                accentColor = accents.training,
                 modifier = Modifier.weight(1f)
             )
-            StreakCard(
+            StreakProCard(
                 title = "Lernen",
                 streak = summary?.studyStreak,
                 detail = "${summary?.studyMinutesToday ?: 0} Min. heute",
+                accentColor = accents.study,
                 modifier = Modifier.weight(1f)
             )
+        }
+
+        // 7-Tage-Trend Chart
+        val bars = summary?.dailyBarsLast7Days.orEmpty()
+        if (bars.isNotEmpty()) {
+            ProCard {
+                SectionHeader(
+                    title = "7-Tage-Verlauf",
+                    subtitle = "Aktivität im Wochenvergleich",
+                    icon = FitStudyIcons.Today,
+                    accentColor = when (chartMetric) {
+                        ChartMetric.KCAL -> accents.nutrition
+                        ChartMetric.BURNED -> accents.training
+                        ChartMetric.STUDY -> accents.study
+                    }
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ChartMetric.entries.forEach { metric ->
+                        FilterChip(
+                            selected = chartMetric == metric,
+                            onClick = { chartMetric = metric },
+                            label = { Text(metric.labelDe) }
+                        )
+                    }
+                }
+                WeeklyActivityBarChart(
+                    bars = bars,
+                    valueSelector = { bar ->
+                        when (chartMetric) {
+                            ChartMetric.KCAL -> bar.consumedKcal
+                            ChartMetric.BURNED -> bar.burnedKcal
+                            ChartMetric.STUDY -> bar.studyMinutes
+                        }
+                    },
+                    accentColor = when (chartMetric) {
+                        ChartMetric.KCAL -> accents.nutrition
+                        ChartMetric.BURNED -> accents.training
+                        ChartMetric.STUDY -> accents.study
+                    },
+                    unitLabel = chartMetric.unitDe
+                )
+            }
         }
 
         // Schlafdefizit
         summary?.sleepSummary?.let { sleep ->
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = if (sleep.needsMoreSleep) {
-                        MaterialTheme.colorScheme.tertiaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    }
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text("Schlafdefizit (letzte 7 Tage)", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "Ø ${formatOneDecimalDe(sleep.avgHoursLast7Days)} Std. · Defizit: ${formatOneDecimalDe(sleep.deficitHours)} Std.",
-                        style = MaterialTheme.typography.bodyLarge
-                    )
-                    Text(
-                        text = sleep.recommendation,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
+            ProCard(accentBorder = if (sleep.needsMoreSleep) accents.nutrition else accents.sleep) {
+                SectionHeader(
+                    title = "Schlaf (letzte 7 Tage)",
+                    subtitle = "Ø ${formatOneDecimalDe(sleep.avgHoursLast7Days)} Std. · Defizit ${formatOneDecimalDe(sleep.deficitHours)} Std.",
+                    icon = FitStudyIcons.Moon,
+                    accentColor = if (sleep.needsMoreSleep) accents.nutrition else accents.sleep
+                )
+                Text(
+                    text = sleep.recommendation,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
             }
         }
 
         // Nächste Prüfung
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text("Nächste Prüfung", style = MaterialTheme.typography.titleMedium)
-                val exam = summary?.nextExam
-                if (exam == null) {
-                    Text(
-                        text = "Noch keine Prüfung eingetragen.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedButton(onClick = onNavigateToStudy) {
-                        Text("Prüfung anlegen")
-                    }
-                } else {
-                    Text(
-                        text = "${exam.title} · in ${exam.daysRemaining} Tagen (${formatDateDe(exam.examDate)})",
-                        style = MaterialTheme.typography.bodyLarge
-                    )
-                    LinearProgressIndicator(
-                        progress = { exam.progressFraction.toFloat().coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text(
-                        text = "${formatOneDecimalDe(exam.loggedHours)} / ${formatOneDecimalDe(exam.targetHours)} Std. gelernt",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        // Wochen-/Monatsübersicht
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Übersicht", style = MaterialTheme.typography.titleMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OverviewPeriod.entries.forEach { period ->
-                        FilterChip(
-                            selected = uiState.overviewPeriod == period,
-                            onClick = { onSelectPeriod(period) },
-                            label = { Text(period.labelDe) }
-                        )
-                    }
-                }
-                val overview = uiState.periodOverview
-                if (overview != null) {
-                    Text(
-                        text = "${formatDateDe(overview.startDate)} – ${formatDateDe(overview.endDate)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Trainings: ${overview.totalWorkouts}")
-                        Text("Lernzeit: ${overview.totalStudyMinutes} Min.")
-                    }
-                    Text(
-                        text = "Ø pro erfasstem Tag",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Ø ${overview.avgDailyKcal} kcal/Tag")
-                        Text("Ø ${overview.avgDailyWaterMl} ml/Tag")
-                    }
-                    Text("Ø Schlaf: ${formatOneDecimalDe(overview.avgSleepHours)} Std.")
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MacroProgressRow(
-    label: String,
-    currentG: Double,
-    targetG: Int
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(label, style = MaterialTheme.typography.bodyMedium)
-            Text(
-                text = "${currentG.roundToInt()} / $targetG g",
-                style = MaterialTheme.typography.labelLarge
+        ProCard(accentBorder = accents.study) {
+            SectionHeader(
+                title = "Nächste Prüfung",
+                icon = FitStudyIcons.Study,
+                accentColor = accents.study
             )
+            val exam = summary?.nextExam
+            if (exam == null) {
+                Text(
+                    text = "Noch keine Prüfung eingetragen.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = accents.mutedText
+                )
+                OutlinedButton(onClick = onNavigateToStudy, shape = RoundedCornerShape(12.dp)) {
+                    Text("Prüfung anlegen")
+                }
+            } else {
+                Text(
+                    text = "${exam.title} · in ${exam.daysRemaining} Tagen (${formatDateDe(exam.examDate)})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                LinearProgressIndicator(
+                    progress = { exam.progressFraction.toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                    color = accents.study
+                )
+                Text(
+                    text = "${formatOneDecimalDe(exam.loggedHours)} / ${formatOneDecimalDe(exam.targetHours)} Std. gelernt",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = accents.mutedText
+                )
+            }
         }
-        LinearProgressIndicator(
-            progress = { (currentG.toFloat() / maxOf(1, targetG)).coerceIn(0f, 1f) },
-            modifier = Modifier.fillMaxWidth()
-        )
+
+        // Perioden-Übersicht (7 / 30 Tage)
+        ProCard {
+            SectionHeader(
+                title = "Zeitraum-Übersicht",
+                subtitle = uiState.periodOverview?.let { "${formatDateDe(it.startDate)} – ${formatDateDe(it.endDate)}" }
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OverviewPeriod.entries.forEach { period ->
+                    FilterChip(
+                        selected = uiState.overviewPeriod == period,
+                        onClick = { onSelectPeriod(period) },
+                        label = { Text(period.labelDe) }
+                    )
+                }
+            }
+            uiState.periodOverview?.let { overview ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StatTile(
+                        label = "Trainings",
+                        value = "${overview.totalWorkouts}",
+                        sublabel = "Einheiten",
+                        accentColor = accents.training,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatTile(
+                        label = "Lernzeit",
+                        value = "${overview.totalStudyMinutes}m",
+                        sublabel = "Gesamt",
+                        accentColor = accents.study,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StatTile(
+                        label = "Ø Kalorien",
+                        value = "${overview.avgDailyKcal}",
+                        sublabel = "kcal / Tag",
+                        accentColor = accents.nutrition,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatTile(
+                        label = "Ø Schlaf",
+                        value = "${formatOneDecimalDe(overview.avgSleepHours)} h",
+                        sublabel = "Ø ${overview.avgDailyWaterMl} ml Wasser",
+                        accentColor = accents.water,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
     }
 }
 
 @Composable
-private fun StreakCard(
+private fun StreakProCard(
     title: String,
     streak: StreakStatus?,
     detail: String,
+    accentColor: androidx.compose.ui.graphics.Color,
     modifier: Modifier = Modifier
 ) {
-    Card(modifier = modifier) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(
-                text = "${streak?.currentWeeksStreak ?: 0} Wo. Serie",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = "${streak?.completedDaysThisWeek ?: 0}/${streak?.weeklyTargetDays ?: 0} Tage diese Woche",
-                style = MaterialTheme.typography.labelMedium
-            )
-            Text(
-                text = "Ruhetage frei: ${streak?.restDaysRemainingThisWeek ?: 0}",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = detail,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.secondary
-            )
-        }
+    val accents = MaterialTheme.fitStudyAccents
+    ProCard(accentBorder = accentColor, modifier = modifier) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            color = accents.mutedText
+        )
+        Text(
+            text = "${streak?.currentWeeksStreak ?: 0} Wo.",
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.ExtraBold,
+            color = accentColor
+        )
+        Text(
+            text = "${streak?.completedDaysThisWeek ?: 0}/${streak?.weeklyTargetDays ?: 0} Tage · ${streak?.restDaysRemainingThisWeek ?: 0} frei",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = detail,
+            style = MaterialTheme.typography.labelMedium,
+            color = accents.mutedText
+        )
     }
 }

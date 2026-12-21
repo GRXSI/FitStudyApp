@@ -9,6 +9,7 @@ import com.fitstudy.shared.domain.body.ProgressPhotoRepository
 import com.fitstudy.shared.domain.dashboard.DashboardSummaryUseCase
 import com.fitstudy.shared.domain.nutrition.NutritionRepository
 import com.fitstudy.shared.domain.nutrition.OpenFoodFactsClient
+import com.fitstudy.shared.domain.nutrition.PantryRepository
 import com.fitstudy.shared.domain.nutrition.WaterTracker
 import com.fitstudy.shared.domain.profile.UserProfileRepository
 import com.fitstudy.shared.domain.study.StudyRepository
@@ -26,6 +27,7 @@ val fitStudyAppModule = module {
     single { NutritionRepository(db = get(), clock = get()) }
     single { WaterTracker(db = get(), clock = get()) }
     single { OpenFoodFactsClient(db = get()) }
+    single { PantryRepository(db = get(), clock = get()) }
     single { WorkoutRepository(db = get(), clock = get()) }
     single { BodyAndSleepRepository(db = get(), clock = get()) }
     single { ProgressPhotoRepository(db = get(), storage = get(), clock = get()) }
@@ -60,6 +62,7 @@ val fitStudyAppModule = module {
             timerServicePort = get(),
             backupCryptoPort = get(),
             openFoodFactsClient = get(),
+            pantryRepository = get(),
             userProfileRepository = get(),
             nutritionRepository = get(),
             waterTracker = get(),

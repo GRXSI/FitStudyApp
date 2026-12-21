@@ -1,0 +1,133 @@
+[
+  {
+    "name": "Studenten Protein-Porridge",
+    "servings": 1,
+    "notes": "Schnelles Frühstück in 5 Minuten – hält bis zur Mittagspause satt.",
+    "ingredients": [
+      { "canonicalId": "de.grain.haferflocken", "amount": 80.0, "unit": "GRAM" },
+      { "canonicalId": "de.dairy.magerquark", "amount": 200.0, "unit": "GRAM" },
+      { "canonicalId": "de.fruit.banane", "amount": 1.0, "unit": "PIECE" },
+      { "canonicalId": "de.legume.mandeldrink", "amount": 200.0, "unit": "MILLILITER" }
+    ]
+  },
+  {
+    "name": "Magerquark-Beeren-Bowl",
+    "servings": 1,
+    "notes": "High-Protein Snack für die Lernpause oder nach dem Training.",
+    "ingredients": [
+      { "canonicalId": "de.dairy.magerquark", "amount": 250.0, "unit": "GRAM" },
+      { "canonicalId": "de.fruit.heidelbeeren", "amount": 100.0, "unit": "GRAM" },
+      { "canonicalId": "de.grain.haferflocken", "amount": 40.0, "unit": "GRAM" },
+      { "canonicalId": "de.nuts.erdnussmus", "amount": 15.0, "unit": "GRAM" }
+    ]
+  },
+  {
+    "name": "Skyr-Apfel-Zimt-Bowl",
+    "servings": 1,
+    "notes": "Cremig, günstig und ideal vor der Vorlesung.",
+    "ingredients": [
+      { "canonicalId": "de.dairy.skyr", "amount": 250.0, "unit": "GRAM" },
+      { "canonicalId": "de.fruit.apfel", "amount": 1.0, "unit": "PIECE" },
+      { "canonicalId": "de.grain.haferflocken", "amount": 50.0, "unit": "GRAM" }
+    ]
+  },
+  {
+    "name": "Thunfisch-Linsen-Pasta",
+    "servings": 2,
+    "notes": "In 12 Minuten fertig, über 45 g Eiweiß pro Portion.",
+    "ingredients": [
+      { "canonicalId": "de.grain.linsennudeln", "amount": 200.0, "unit": "GRAM" },
+      { "canonicalId": "de.fish.thunfisch_saft", "amount": 150.0, "unit": "GRAM" },
+      { "canonicalId": "de.veg.tomate", "amount": 2.0, "unit": "PIECE" },
+      { "canonicalId": "de.veg.spinat_frisch", "amount": 100.0, "unit": "GRAM" },
+      { "canonicalId": "de.oil.olivenoel", "amount": 10.0, "unit": "MILLILITER" }
+    ]
+  },
+  {
+    "name": "Hähnchen-Brokkoli-Kartoffel-Pfanne",
+    "servings": 2,
+    "notes": "Klassisches Fitness-Mealprep für zwei Tage.",
+    "ingredients": [
+      { "canonicalId": "de.meat.haehnchenbrust", "amount": 350.0, "unit": "GRAM" },
+      { "canonicalId": "de.veg.kartoffel", "amount": 500.0, "unit": "GRAM" },
+      { "canonicalId": "de.veg.brokkoli", "amount": 300.0, "unit": "GRAM" },
+      { "canonicalId": "de.oil.olivenoel", "amount": 15.0, "unit": "MILLILITER" }
+    ]
+  },
+  {
+    "name": "Vegane Tofu-Paprika-Dinkelnudeln",
+    "servings": 2,
+    "notes": "Pflanzliche Power-Pfanne für die WG-Küche.",
+    "ingredients": [
+      { "canonicalId": "de.grain.dinkelnudeln", "amount": 200.0, "unit": "GRAM" },
+      { "canonicalId": "de.legume.tofu_natur", "amount": 250.0, "unit": "GRAM" },
+      { "canonicalId": "de.veg.paprika_rot", "amount": 1.0, "unit": "PIECE" },
+      { "canonicalId": "de.veg.spinat_frisch", "amount": 100.0, "unit": "GRAM" },
+      { "canonicalId": "de.oil.olivenoel", "amount": 10.0, "unit": "MILLILITER" }
+    ]
+  },
+  {
+    "name": "Avocado-Hüttenkäse-Vollkornstulle",
+    "servings": 1,
+    "notes": "Perfekt zum Mitnehmen in die Uni oder Schule.",
+    "ingredients": [
+      { "canonicalId": "de.grain.vollkornbrot", "amount": 3.0, "unit": "PIECE" },
+      { "canonicalId": "de.dairy.huettenkaese", "amount": 150.0, "unit": "GRAM" },
+      { "canonicalId": "de.fruit.avocado", "amount": 0.5, "unit": "PIECE" },
+      { "canonicalId": "de.veg.tomate", "amount": 1.0, "unit": "PIECE" }
+    ]
+  },
+  {
+    "name": "Lachs-Kartoffel-Spinat-Teller",
+    "servings": 2,
+    "notes": "Omega-3-Boost für Konzentration in der Prüfungsphase.",
+    "ingredients": [
+      { "canonicalId": "de.fish.lachsfilet", "amount": 300.0, "unit": "GRAM" },
+      { "canonicalId": "de.veg.kartoffel", "amount": 450.0, "unit": "GRAM" },
+      { "canonicalId": "de.veg.spinat_frisch", "amount": 150.0, "unit": "GRAM" },
+      { "canonicalId": "de.oil.olivenoel", "amount": 10.0, "unit": "MILLILITER" }
+    ]
+  },
+  {
+    "name": "Kichererbsen-Spinat-Pfanne",
+    "servings": 2,
+    "notes": "Super günstig, ballaststoffreich und in 10 Minuten fertig.",
+    "ingredients": [
+      { "canonicalId": "de.legume.kichererbsen_gekocht", "amount": 400.0, "unit": "GRAM" },
+      { "canonicalId": "de.veg.spinat_frisch", "amount": 150.0, "unit": "GRAM" },
+      { "canonicalId": "de.veg.tomate", "amount": 2.0, "unit": "PIECE" },
+      { "canonicalId": "de.oil.olivenoel", "amount": 10.0, "unit": "MILLILITER" }
+    ]
+  },
+  {
+    "name": "Griechischer Joghurt-Erdbeer-Crunch",
+    "servings": 1,
+    "notes": "Dessert oder Post-Workout-Snack ohne raffinierten Zucker.",
+    "ingredients": [
+      { "canonicalId": "de.dairy.griechischer_joghurt_10", "amount": 200.0, "unit": "GRAM" },
+      { "canonicalId": "de.fruit.erdbeeren", "amount": 150.0, "unit": "GRAM" },
+      { "canonicalId": "de.grain.haferflocken", "amount": 35.0, "unit": "GRAM" }
+    ]
+  },
+  {
+    "name": "Reiswaffel-Erdnuss-Banane-Snack",
+    "servings": 1,
+    "notes": "Schnelle Energie 45 Minuten vor dem Training.",
+    "ingredients": [
+      { "canonicalId": "de.grain.reiswaffel", "amount": 4.0, "unit": "PIECE" },
+      { "canonicalId": "de.nuts.erdnussmus", "amount": 25.0, "unit": "GRAM" },
+      { "canonicalId": "de.fruit.banane", "amount": 1.0, "unit": "PIECE" }
+    ]
+  },
+  {
+    "name": "Hähnchen-Hüttenkäse-Vollkorn-Wrap-Bowl",
+    "servings": 1,
+    "notes": "Leichtes Abendessen mit über 50 g Protein.",
+    "ingredients": [
+      { "canonicalId": "de.meat.haehnchenbrust", "amount": 180.0, "unit": "GRAM" },
+      { "canonicalId": "de.dairy.huettenkaese", "amount": 150.0, "unit": "GRAM" },
+      { "canonicalId": "de.veg.paprika_rot", "amount": 0.5, "unit": "PIECE" },
+      { "canonicalId": "de.veg.tomate", "amount": 1.0, "unit": "PIECE" }
+    ]
+  }
+]

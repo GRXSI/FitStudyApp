@@ -1,11 +1,14 @@
 package com.fitstudy.shared.db
 
+import com.fitstudy.shared.core.CanonicalUnit
+import com.fitstudy.shared.core.convertToGrams
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 data class SeedStats(
     val foodsInserted: Int,
-    val exercisesInserted: Int
+    val exercisesInserted: Int,
+    val recipesInserted: Int = 0
 )
 
 @Serializable
@@ -32,9 +35,25 @@ private data class SeedExerciseDto(
     val instructions: String
 )
 
+@Serializable
+private data class SeedRecipeIngredientDto(
+    val canonicalId: String,
+    val amount: Double,
+    val unit: String
+)
+
+@Serializable
+private data class SeedRecipeDto(
+    val name: String,
+    val servings: Int = 1,
+    val notes: String = "",
+    val ingredients: List<SeedRecipeIngredientDto>
+)
+
 private const val DEFAULT_SOURCE_ATTRIBUTION = "FitStudy DACH Basis-Katalog"
 private const val FOODS_SEED_PATH = "seed/staple_foods_de.json"
 private const val EXERCISES_SEED_PATH = "seed/exercises_de.json"
+private const val RECIPES_SEED_PATH = "seed/starter_recipes_de.json"
 
 object SeedDataLoader {
     private val json = Json { ignoreUnknownKeys = true }
@@ -81,9 +100,56 @@ object SeedDataLoader {
             0
         }
 
+        val recipesInserted = if (db.recipeDao().getAll().isEmpty()) {
+            val rawRecipes = runCatching { loadSeedResource(RECIPES_SEED_PATH) }.getOrNull()
+            if (rawRecipes.isNullOrBlank()) {
+                0
+            } else {
+                val parsedRecipes = json.decodeFromString<List<SeedRecipeDto>>(rawRecipes)
+                var count = 0
+                for (dto in parsedRecipes) {
+                    val resolvedIngredients = dto.ingredients.mapNotNull { ing ->
+                        val food = db.foodDao().getByCanonicalId(ing.canonicalId) ?: return@mapNotNull null
+                        val unit = CanonicalUnit.entries.firstOrNull { it.name == ing.unit } ?: CanonicalUnit.GRAM
+                        val grams = convertToGrams(
+                            amount = ing.amount,
+                            unit = unit,
+                            gramsPerPiece = food.gramsPerPiece,
+                            densityGPerMl = food.densityGPerMl
+                        )
+                        RecipeIngredientEntity(
+                            recipeId = 0L,
+                            foodItemId = food.id,
+                            amount = ing.amount,
+                            unit = unit.name,
+                            gramsResolved = grams
+                        )
+                    }
+                    if (resolvedIngredients.isNotEmpty()) {
+                        val recipeId = db.recipeDao().insertRecipe(
+                            RecipeEntity(
+                                name = dto.name,
+                                servings = dto.servings.coerceAtLeast(1),
+                                notes = dto.notes,
+                                createdAtEpochMillis = 0L
+                            )
+                        )
+                        db.recipeDao().insertIngredients(
+                            resolvedIngredients.map { it.copy(recipeId = recipeId) }
+                        )
+                        count++
+                    }
+                }
+                count
+            }
+        } else {
+            0
+        }
+
         return SeedStats(
             foodsInserted = foodsInserted,
-            exercisesInserted = exercisesInserted
+            exercisesInserted = exercisesInserted,
+            recipesInserted = recipesInserted
         )
     }
 }

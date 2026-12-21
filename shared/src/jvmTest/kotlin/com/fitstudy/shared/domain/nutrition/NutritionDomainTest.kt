@@ -269,7 +269,7 @@ class NutritionDomainTest {
                 notes = "Mit Zimt"
             )
             assertTrue(recipeId > 0L)
-            assertEquals(1, db.recipeDao().getAll().size)
+            assertTrue(db.recipeDao().getAll().any { it.id == recipeId && it.name == "Bananen-Porridge" })
             val savedIngredients = db.recipeDao().ingredientsForRecipe(recipeId)
             assertEquals(2, savedIngredients.size)
             assertEquals(100.0, savedIngredients.first { it.foodItemId == oats.id }.gramsResolved, 1e-6)

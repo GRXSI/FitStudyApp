@@ -304,6 +304,7 @@ data class StudyNoteEntity(
     val folderId: Long? = null,
     val title: String,
     val contentMarkdown: String,
+    val tagsCsv: String = "",
     val attachmentPath: String? = null,
     val updatedAtEpochMillis: Long,
     val createdAtEpochMillis: Long
@@ -319,8 +320,38 @@ data class StudyTagEntity(
 )
 
 @Entity(
+    tableName = "study_note_tags",
+    primaryKeys = ["noteId", "tagId"],
+    foreignKeys = [
+        ForeignKey(
+            entity = StudyNoteEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["noteId"],
+            onDelete = ForeignKey.CASCADE
+        ),
+        ForeignKey(
+            entity = StudyTagEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["tagId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["noteId"]),
+        Index(value = ["tagId"])
+    ]
+)
+data class StudyNoteTagCrossRef(
+    val noteId: Long,
+    val tagId: Long
+)
+
+@Entity(
     tableName = "study_sessions",
-    indices = [Index(value = ["dateIso"])]
+    indices = [
+        Index(value = ["dateIso"]),
+        Index(value = ["folderId"])
+    ]
 )
 data class StudySessionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -331,12 +362,17 @@ data class StudySessionEntity(
     val focusMinutes: Int,
     val startedAtEpochMillis: Long,
     val endedAtEpochMillis: Long? = null,
-    val completed: Boolean = true
+    val completed: Boolean = true,
+    val isReading: Boolean = false,
+    val notes: String = ""
 )
 
 @Entity(
     tableName = "exam_countdowns",
-    indices = [Index(value = ["examDateIso"])]
+    indices = [
+        Index(value = ["examDateIso"]),
+        Index(value = ["folderId"])
+    ]
 )
 data class ExamCountdownEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -344,7 +380,8 @@ data class ExamCountdownEntity(
     val subject: String,
     val examDateIso: String,
     val targetStudyHours: Double? = null,
-    val notes: String = ""
+    val notes: String = "",
+    val folderId: Long? = null
 )
 
 @Entity(tableName = "active_timers")
@@ -679,6 +716,12 @@ interface StudyFolderDao {
     @Query("SELECT * FROM study_folders ORDER BY sortOrder ASC, name ASC")
     suspend fun getAll(): List<StudyFolderEntity>
 
+    @Query("SELECT * FROM study_folders WHERE parentFolderId IS :parentId ORDER BY sortOrder ASC, name ASC")
+    suspend fun getByParent(parentId: Long?): List<StudyFolderEntity>
+
+    @Query("SELECT * FROM study_folders WHERE id = :id")
+    suspend fun getById(id: Long): StudyFolderEntity?
+
     @Insert
     suspend fun insert(folder: StudyFolderEntity): Long
 }
@@ -699,6 +742,45 @@ interface StudyNoteDao {
 
     @Delete
     suspend fun delete(note: StudyNoteEntity)
+
+    @Query("SELECT * FROM study_tags WHERE LOWER(name) = LOWER(:name) LIMIT 1")
+    suspend fun getTagByNameIgnoreCase(name: String): StudyTagEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertTag(tag: StudyTagEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertTagCrossRef(crossRef: StudyNoteTagCrossRef)
+
+    @Query("DELETE FROM study_note_tags WHERE noteId = :noteId")
+    suspend fun clearTagsForNote(noteId: Long)
+
+    @Transaction
+    suspend fun upsertNoteWithTags(
+        note: StudyNoteEntity,
+        normalizedTags: List<String>
+    ): Long {
+        val tagIds = normalizedTags.map { tagName ->
+            val existing = getTagByNameIgnoreCase(tagName)
+            if (existing != null) {
+                existing.id
+            } else {
+                val inserted = insertTag(StudyTagEntity(name = tagName))
+                if (inserted != -1L) inserted else requireNotNull(getTagByNameIgnoreCase(tagName)).id
+            }
+        }
+        val noteId = if (note.id > 0L) {
+            update(note)
+            clearTagsForNote(note.id)
+            note.id
+        } else {
+            insert(note)
+        }
+        for (tagId in tagIds) {
+            insertTagCrossRef(StudyNoteTagCrossRef(noteId = noteId, tagId = tagId))
+        }
+        return noteId
+    }
 }
 
 @Dao
@@ -708,12 +790,31 @@ interface StudyTagDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(tag: StudyTagEntity): Long
+
+    @Query(
+        """
+        SELECT t.* FROM study_tags t
+        INNER JOIN study_note_tags nt ON nt.tagId = t.id
+        WHERE nt.noteId = :noteId
+        ORDER BY t.name ASC
+        """
+    )
+    suspend fun tagsForNote(noteId: Long): List<StudyTagEntity>
 }
 
 @Dao
 interface StudySessionDao {
     @Query("SELECT * FROM study_sessions WHERE dateIso = :dateIso ORDER BY startedAtEpochMillis ASC")
     suspend fun sessionsForDate(dateIso: String): List<StudySessionEntity>
+
+    @Query("SELECT COALESCE(SUM(focusMinutes), 0) FROM study_sessions WHERE dateIso = :dateIso AND completed = 1")
+    suspend fun totalMinutesForDate(dateIso: String): Int
+
+    @Query("SELECT COALESCE(SUM(focusMinutes), 0) FROM study_sessions WHERE completed = 1")
+    suspend fun totalMinutesAll(): Int
+
+    @Query("SELECT COALESCE(SUM(focusMinutes), 0) FROM study_sessions WHERE folderId = :folderId AND completed = 1")
+    suspend fun totalMinutesForFolder(folderId: Long): Int
 
     @Insert
     suspend fun insert(session: StudySessionEntity): Long
@@ -723,6 +824,9 @@ interface StudySessionDao {
 interface ExamCountdownDao {
     @Query("SELECT * FROM exam_countdowns ORDER BY examDateIso ASC")
     suspend fun getAll(): List<ExamCountdownEntity>
+
+    @Query("SELECT * FROM exam_countdowns WHERE id = :id")
+    suspend fun getById(id: Long): ExamCountdownEntity?
 
     @Insert
     suspend fun insert(exam: ExamCountdownEntity): Long
@@ -763,6 +867,7 @@ interface ActiveTimerDao {
         StudyFolderEntity::class,
         StudyNoteEntity::class,
         StudyTagEntity::class,
+        StudyNoteTagCrossRef::class,
         StudySessionEntity::class,
         ExamCountdownEntity::class,
         ActiveTimerEntity::class
@@ -885,12 +990,43 @@ internal fun installFts5Schema(connection: SQLiteConnection) {
         """.trimIndent()
     )
 
+    // Study folder triggers
+    connection.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_study_folders_ai AFTER INSERT ON study_folders BEGIN
+            INSERT INTO search_index_fts(entity_type, entity_id, title, body)
+            VALUES ('STUDY_FOLDER', new.id, new.name, '');
+        END
+        """.trimIndent()
+    )
+    connection.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_study_folders_ad AFTER DELETE ON study_folders BEGIN
+            DELETE FROM search_index_fts WHERE entity_type = 'STUDY_FOLDER' AND entity_id = old.id;
+        END
+        """.trimIndent()
+    )
+    connection.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_study_folders_au AFTER UPDATE ON study_folders BEGIN
+            DELETE FROM search_index_fts WHERE entity_type = 'STUDY_FOLDER' AND entity_id = old.id;
+            INSERT INTO search_index_fts(entity_type, entity_id, title, body)
+            VALUES ('STUDY_FOLDER', new.id, new.name, '');
+        END
+        """.trimIndent()
+    )
+
     // Study note triggers
     connection.execSQL(
         """
         CREATE TRIGGER IF NOT EXISTS trg_study_notes_ai AFTER INSERT ON study_notes BEGIN
             INSERT INTO search_index_fts(entity_type, entity_id, title, body)
-            VALUES ('STUDY_NOTE', new.id, new.title, new.contentMarkdown);
+            VALUES (
+                'STUDY_NOTE',
+                new.id,
+                new.title,
+                COALESCE((SELECT name FROM study_folders WHERE id = new.folderId), '') || ' ' || new.tagsCsv || ' ' || new.contentMarkdown
+            );
         END
         """.trimIndent()
     )
@@ -906,7 +1042,12 @@ internal fun installFts5Schema(connection: SQLiteConnection) {
         CREATE TRIGGER IF NOT EXISTS trg_study_notes_au AFTER UPDATE ON study_notes BEGIN
             DELETE FROM search_index_fts WHERE entity_type = 'STUDY_NOTE' AND entity_id = old.id;
             INSERT INTO search_index_fts(entity_type, entity_id, title, body)
-            VALUES ('STUDY_NOTE', new.id, new.title, new.contentMarkdown);
+            VALUES (
+                'STUDY_NOTE',
+                new.id,
+                new.title,
+                COALESCE((SELECT name FROM study_folders WHERE id = new.folderId), '') || ' ' || new.tagsCsv || ' ' || new.contentMarkdown
+            );
         END
         """.trimIndent()
     )

@@ -15,8 +15,10 @@ import com.fitstudy.shared.domain.profile.UserProfileRepository
 import com.fitstudy.shared.domain.study.ExamCountdownStatus
 import com.fitstudy.shared.domain.study.StudyRepository
 import com.fitstudy.shared.domain.training.WorkoutRepository
+import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.daysUntil
+import kotlinx.datetime.minus
 import kotlin.math.roundToInt
 
 /**
@@ -82,13 +84,25 @@ class DashboardSummaryUseCase(
         val studyMinutesToday = studyRepository.totalStudyMinutesOnDate(today)
 
         val sleepTargetHours = profile?.sleepTargetHours ?: DEFAULT_SLEEP_TARGET_HOURS
+        val todayIso = today.toString()
+        val sleepWindowStartIso = today.minus(DatePeriod(days = SLEEP_WINDOW_DAYS - 1)).toString()
+        val boundedSleepEntries = db.sleepDao()
+            .entriesBetween(sleepWindowStartIso, todayIso)
+            .filter { it.durationMinutes >= 0 }
+            .groupBy { it.dateIso }
+            .values
+            .map { dayEntries ->
+                dayEntries.first().copy(
+                    id = dayEntries.maxOf { it.id },
+                    durationMinutes = dayEntries.sumOf { it.durationMinutes }
+                )
+            }
         val sleepSummary = SleepDebtCalculator.calculateDebt(
-            entries = bodyAndSleepRepository.recentSleep(),
+            entries = boundedSleepEntries,
             targetHoursPerNight = sleepTargetHours
         )
         val nextExam = studyRepository.listUpcomingExams(today).firstOrNull()
 
-        val todayIso = today.toString()
         val workoutDates = db.workoutDao()
             .distinctDatesUpTo(todayIso)
             .mapTo(HashSet()) { LocalDate.parse(it) }
@@ -164,6 +178,7 @@ class DashboardSummaryUseCase(
 
     private companion object {
         const val DAYS_PER_WEEK = 7
+        const val SLEEP_WINDOW_DAYS = 7
         const val DEFAULT_TRAINING_WEEKLY_TARGET = 3
         const val DEFAULT_STUDY_WEEKLY_TARGET = 5
         const val DEFAULT_SLEEP_TARGET_HOURS = 8.0

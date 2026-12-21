@@ -240,9 +240,12 @@ class StreakAndDashboardTest {
             )
 
             // 5. Sleep (last nights in window: Dec 14 = 390m (6.5h), Dec 15 = 450m (7.5h), Dec 16 = 360m (6.0h))
+            // Plus entries outside [today - 6 days, today] (past Dec 8 and future Dec 25) that loadToday(today) must ignore
+            bodySleepRepo.logSleep(LocalDate(2026, 12, 8), 600)
             bodySleepRepo.logSleep(LocalDate(2026, 12, 14), 390)
             bodySleepRepo.logSleep(LocalDate(2026, 12, 15), 450)
             bodySleepRepo.logSleep(today, 360)
+            bodySleepRepo.logSleep(LocalDate(2026, 12, 25), 600)
 
             // 6. Study folder, sessions & exams
             val folderId = studyRepo.createFolder("Algorithmen")
@@ -326,7 +329,7 @@ class StreakAndDashboardTest {
             assertEquals(210, monthlyOverview.totalStudyMinutes)
             assertEquals(74, monthlyOverview.avgDailyKcal) // 2220 / 30 = 74
             assertEquals(117, monthlyOverview.avgDailyWaterMl) // 3500 / 30 = 116.67 -> 117
-            assertEquals(20.0 / 3.0, monthlyOverview.avgSleepHours, 0.01)
+            assertEquals(7.5, monthlyOverview.avgSleepHours, 0.01)
 
             assertFailsWith<IllegalArgumentException> {
                 useCase.loadPeriodOverview(

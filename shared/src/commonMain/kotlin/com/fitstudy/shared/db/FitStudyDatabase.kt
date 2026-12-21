@@ -1,5 +1,6 @@
 package com.fitstudy.shared.db
 
+import androidx.room.ColumnInfo
 import androidx.room.ConstructedBy
 import androidx.room.Dao
 import androidx.room.Database
@@ -16,6 +17,7 @@ import androidx.room.RoomDatabaseConstructor
 import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
+import androidx.room.migration.Migration
 import androidx.room.useReaderConnection
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
@@ -172,7 +174,8 @@ data class WorkoutSessionEntity(
     val externalSource: String? = null,
     val externalSyncId: String? = null,
     val workoutType: String = "STRENGTH",
-    val distanceKm: Double? = null
+    val distanceKm: Double? = null,
+    @ColumnInfo(defaultValue = "0") val burnedKcal: Int = 0
 )
 
 @Entity(
@@ -272,7 +275,53 @@ data class SleepEntryEntity(
     val durationMinutes: Int,
     val source: String = "MANUAL",
     val externalSource: String? = null,
-    val externalSyncId: String? = null
+    val externalSyncId: String? = null,
+    @ColumnInfo(defaultValue = "'NIGHT'") val entryType: String = "NIGHT"
+)
+
+@Entity(tableName = "active_workout_session")
+data class ActiveWorkoutSessionEntity(
+    @PrimaryKey val id: Int = 1,
+    val workoutType: String,
+    val title: String,
+    val startedAtEpochMillis: Long,
+    val accumulatedActiveSeconds: Long,
+    val pausedAtEpochMillis: Long? = null,
+    val isActive: Boolean = true
+)
+
+@Entity(
+    tableName = "pantry_items",
+    indices = [
+        Index(value = ["canonicalId"]),
+        Index(value = ["foodItemId"])
+    ]
+)
+data class PantryItemEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val foodItemId: Long? = null,
+    val canonicalId: String? = null,
+    val displayName: String,
+    val amount: Double,
+    val unit: String,
+    val updatedAtEpochMillis: Long = 0L
+)
+
+@Entity(
+    tableName = "shopping_list_items",
+    indices = [
+        Index(value = ["canonicalId"]),
+        Index(value = ["checked"])
+    ]
+)
+data class ShoppingListItemEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val canonicalId: String? = null,
+    val displayName: String,
+    val amount: Double,
+    val unit: String,
+    val checked: Boolean = false,
+    val createdAtEpochMillis: Long = 0L
 )
 
 @Entity(
@@ -719,7 +768,7 @@ interface ProgressPhotoDao {
 
 @Dao
 interface SleepDao {
-    @Query("SELECT * FROM sleep_entries WHERE dateIso = :dateIso")
+    @Query("SELECT * FROM sleep_entries WHERE dateIso = :dateIso ORDER BY entryType DESC, id ASC")
     suspend fun entriesForDate(dateIso: String): List<SleepEntryEntity>
 
     @Query("SELECT * FROM sleep_entries WHERE dateIso BETWEEN :startDateIso AND :endDateIso ORDER BY dateIso ASC, id ASC")
@@ -730,6 +779,89 @@ interface SleepDao {
 
     @Insert
     suspend fun insert(entry: SleepEntryEntity): Long
+
+    @Query("DELETE FROM sleep_entries WHERE dateIso = :dateIso AND entryType = 'NIGHT'")
+    suspend fun deleteNightEntriesForDate(dateIso: String): Int
+
+    @Query("DELETE FROM sleep_entries WHERE id = :id")
+    suspend fun deleteById(id: Long): Int
+
+    @Transaction
+    suspend fun replaceNightSleep(
+        dateIso: String,
+        durationMinutes: Int,
+        source: String = "MANUAL"
+    ): Long {
+        deleteNightEntriesForDate(dateIso)
+        return insert(
+            SleepEntryEntity(
+                dateIso = dateIso,
+                durationMinutes = durationMinutes,
+                source = source,
+                entryType = "NIGHT"
+            )
+        )
+    }
+}
+
+@Dao
+interface ActiveWorkoutDao {
+    @Query("SELECT * FROM active_workout_session WHERE id = 1 AND isActive = 1 LIMIT 1")
+    suspend fun getActive(): ActiveWorkoutSessionEntity?
+
+    @Query("SELECT * FROM active_workout_session")
+    suspend fun getAll(): List<ActiveWorkoutSessionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(session: ActiveWorkoutSessionEntity)
+
+    @Query("DELETE FROM active_workout_session")
+    suspend fun clear()
+}
+
+@Dao
+interface PantryDao {
+    @Query("SELECT * FROM pantry_items ORDER BY displayName ASC, id ASC")
+    suspend fun getAll(): List<PantryItemEntity>
+
+    @Query("SELECT * FROM pantry_items WHERE canonicalId = :canonicalId LIMIT 1")
+    suspend fun getByCanonicalId(canonicalId: String): PantryItemEntity?
+
+    @Query("SELECT * FROM pantry_items WHERE foodItemId = :foodItemId LIMIT 1")
+    suspend fun getByFoodItemId(foodItemId: Long): PantryItemEntity?
+
+    @Upsert
+    suspend fun upsert(item: PantryItemEntity): Long
+
+    @Query("DELETE FROM pantry_items WHERE id = :id")
+    suspend fun deleteById(id: Long): Int
+}
+
+@Dao
+interface ShoppingListDao {
+    @Query("SELECT * FROM shopping_list_items ORDER BY checked ASC, displayName ASC, id ASC")
+    suspend fun getAll(): List<ShoppingListItemEntity>
+
+    @Query("SELECT * FROM shopping_list_items WHERE id = :id")
+    suspend fun getById(id: Long): ShoppingListItemEntity?
+
+    @Query("SELECT * FROM shopping_list_items WHERE checked = 0 AND canonicalId = :canonicalId AND unit = :unit LIMIT 1")
+    suspend fun findUncheckedByCanonicalAndUnit(canonicalId: String, unit: String): ShoppingListItemEntity?
+
+    @Query("SELECT * FROM shopping_list_items WHERE checked = 0 AND LOWER(displayName) = LOWER(:name) AND unit = :unit LIMIT 1")
+    suspend fun findUncheckedByNameAndUnit(name: String, unit: String): ShoppingListItemEntity?
+
+    @Insert
+    suspend fun insert(item: ShoppingListItemEntity): Long
+
+    @Update
+    suspend fun update(item: ShoppingListItemEntity)
+
+    @Query("DELETE FROM shopping_list_items WHERE id = :id")
+    suspend fun deleteById(id: Long): Int
+
+    @Query("DELETE FROM shopping_list_items WHERE checked = 1")
+    suspend fun deleteChecked(): Int
 }
 
 @Dao
@@ -894,7 +1026,10 @@ data class DatabaseSnapshot(
     val studyNoteTagCrossRefs: List<StudyNoteTagCrossRef>,
     val studySessions: List<StudySessionEntity>,
     val examCountdowns: List<ExamCountdownEntity>,
-    val activeTimers: List<ActiveTimerEntity>
+    val activeTimers: List<ActiveTimerEntity>,
+    val activeWorkoutSessions: List<ActiveWorkoutSessionEntity> = emptyList(),
+    val pantryItems: List<PantryItemEntity> = emptyList(),
+    val shoppingListItems: List<ShoppingListItemEntity> = emptyList()
 )
 
 @Dao
@@ -959,6 +1094,15 @@ interface BackupDao {
     @Query("SELECT * FROM active_timers ORDER BY id ASC")
     suspend fun getAllActiveTimers(): List<ActiveTimerEntity>
 
+    @Query("SELECT * FROM active_workout_session ORDER BY id ASC")
+    suspend fun getAllActiveWorkoutSessions(): List<ActiveWorkoutSessionEntity>
+
+    @Query("SELECT * FROM pantry_items ORDER BY id ASC")
+    suspend fun getAllPantryItems(): List<PantryItemEntity>
+
+    @Query("SELECT * FROM shopping_list_items ORDER BY id ASC")
+    suspend fun getAllShoppingListItems(): List<ShoppingListItemEntity>
+
     @Query("DELETE FROM recipe_ingredients")
     suspend fun deleteAllRecipeIngredients()
 
@@ -1015,6 +1159,15 @@ interface BackupDao {
 
     @Query("DELETE FROM active_timers")
     suspend fun deleteAllActiveTimers()
+
+    @Query("DELETE FROM active_workout_session")
+    suspend fun deleteAllActiveWorkoutSessions()
+
+    @Query("DELETE FROM pantry_items")
+    suspend fun deleteAllPantryItems()
+
+    @Query("DELETE FROM shopping_list_items")
+    suspend fun deleteAllShoppingListItems()
 
     @Query("DELETE FROM user_profile")
     suspend fun deleteAllUserProfiles()
@@ -1079,6 +1232,15 @@ interface BackupDao {
     @Insert
     suspend fun insertActiveTimers(items: List<ActiveTimerEntity>)
 
+    @Insert
+    suspend fun insertActiveWorkoutSessions(items: List<ActiveWorkoutSessionEntity>)
+
+    @Insert
+    suspend fun insertPantryItems(items: List<PantryItemEntity>)
+
+    @Insert
+    suspend fun insertShoppingListItems(items: List<ShoppingListItemEntity>)
+
     @Transaction
     suspend fun captureSnapshot(): DatabaseSnapshot = DatabaseSnapshot(
         userProfiles = getAllUserProfiles(),
@@ -1100,7 +1262,10 @@ interface BackupDao {
         studyNoteTagCrossRefs = getAllStudyNoteTagCrossRefs(),
         studySessions = getAllStudySessions(),
         examCountdowns = getAllExamCountdowns(),
-        activeTimers = getAllActiveTimers()
+        activeTimers = getAllActiveTimers(),
+        activeWorkoutSessions = getAllActiveWorkoutSessions(),
+        pantryItems = getAllPantryItems(),
+        shoppingListItems = getAllShoppingListItems()
     )
 
     @Transaction
@@ -1130,6 +1295,9 @@ interface BackupDao {
         deleteAllStudyFolders()
 
         deleteAllActiveTimers()
+        deleteAllActiveWorkoutSessions()
+        deleteAllPantryItems()
+        deleteAllShoppingListItems()
         deleteAllUserProfiles()
     }
 
@@ -1164,6 +1332,9 @@ interface BackupDao {
         if (snapshot.examCountdowns.isNotEmpty()) insertExamCountdowns(snapshot.examCountdowns)
 
         if (snapshot.activeTimers.isNotEmpty()) insertActiveTimers(snapshot.activeTimers)
+        if (snapshot.activeWorkoutSessions.isNotEmpty()) insertActiveWorkoutSessions(snapshot.activeWorkoutSessions)
+        if (snapshot.pantryItems.isNotEmpty()) insertPantryItems(snapshot.pantryItems)
+        if (snapshot.shoppingListItems.isNotEmpty()) insertShoppingListItems(snapshot.shoppingListItems)
     }
 }
 
@@ -1239,9 +1410,12 @@ internal fun sortStudyFoldersTopologically(
         StudyNoteTagCrossRef::class,
         StudySessionEntity::class,
         ExamCountdownEntity::class,
-        ActiveTimerEntity::class
+        ActiveTimerEntity::class,
+        ActiveWorkoutSessionEntity::class,
+        PantryItemEntity::class,
+        ShoppingListItemEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 @ConstructedBy(FitStudyDatabaseConstructor::class)
@@ -1263,11 +1437,76 @@ abstract class FitStudyDatabase : RoomDatabase() {
     abstract fun studySessionDao(): StudySessionDao
     abstract fun examCountdownDao(): ExamCountdownDao
     abstract fun activeTimerDao(): ActiveTimerDao
+    abstract fun activeWorkoutDao(): ActiveWorkoutDao
+    abstract fun pantryDao(): PantryDao
+    abstract fun shoppingListDao(): ShoppingListDao
     abstract fun backupDao(): BackupDao
 
     fun searchDao(): SearchDao = SearchDao(this)
 
     companion object {
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    "ALTER TABLE sleep_entries ADD COLUMN entryType TEXT NOT NULL DEFAULT 'NIGHT'"
+                )
+                connection.execSQL(
+                    "ALTER TABLE workout_sessions ADD COLUMN burnedKcal INTEGER NOT NULL DEFAULT 0"
+                )
+                connection.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS active_workout_session (
+                        id INTEGER NOT NULL PRIMARY KEY,
+                        workoutType TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        startedAtEpochMillis INTEGER NOT NULL,
+                        accumulatedActiveSeconds INTEGER NOT NULL,
+                        pausedAtEpochMillis INTEGER,
+                        isActive INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                connection.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS pantry_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        foodItemId INTEGER,
+                        canonicalId TEXT,
+                        displayName TEXT NOT NULL,
+                        amount REAL NOT NULL,
+                        unit TEXT NOT NULL,
+                        updatedAtEpochMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                connection.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_pantry_items_canonicalId ON pantry_items (canonicalId)"
+                )
+                connection.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_pantry_items_foodItemId ON pantry_items (foodItemId)"
+                )
+                connection.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS shopping_list_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        canonicalId TEXT,
+                        displayName TEXT NOT NULL,
+                        amount REAL NOT NULL,
+                        unit TEXT NOT NULL,
+                        checked INTEGER NOT NULL,
+                        createdAtEpochMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                connection.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_shopping_list_items_canonicalId ON shopping_list_items (canonicalId)"
+                )
+                connection.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_shopping_list_items_checked ON shopping_list_items (checked)"
+                )
+            }
+        }
+
         fun ftsCallback(): Callback = object : Callback() {
             override fun onCreate(connection: SQLiteConnection) {
                 super.onCreate(connection)
@@ -1292,6 +1531,7 @@ fun buildFitStudyDatabase(
 ): FitStudyDatabase = builder
     .setDriver(BundledSQLiteDriver())
     .setQueryCoroutineContext(Dispatchers.IO)
+    .addMigrations(FitStudyDatabase.MIGRATION_1_2)
     .addCallback(FitStudyDatabase.ftsCallback())
     .build()
 

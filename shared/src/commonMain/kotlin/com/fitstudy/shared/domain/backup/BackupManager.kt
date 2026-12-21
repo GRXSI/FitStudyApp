@@ -2,6 +2,7 @@ package com.fitstudy.shared.domain.backup
 
 import com.fitstudy.shared.core.AppClock
 import com.fitstudy.shared.db.ActiveTimerEntity
+import com.fitstudy.shared.db.ActiveWorkoutSessionEntity
 import com.fitstudy.shared.db.BodyMeasurementEntity
 import com.fitstudy.shared.db.DatabaseSnapshot
 import com.fitstudy.shared.db.ExamCountdownEntity
@@ -9,10 +10,12 @@ import com.fitstudy.shared.db.ExerciseEntity
 import com.fitstudy.shared.db.FitStudyDatabase
 import com.fitstudy.shared.db.FoodItemEntity
 import com.fitstudy.shared.db.MealLogEntity
+import com.fitstudy.shared.db.PantryItemEntity
 import com.fitstudy.shared.db.ProgressPhotoEntity
 import com.fitstudy.shared.db.RecipeEntity
 import com.fitstudy.shared.db.RecipeIngredientEntity
 import com.fitstudy.shared.db.RecoveryCheckEntity
+import com.fitstudy.shared.db.ShoppingListItemEntity
 import com.fitstudy.shared.db.SleepEntryEntity
 import com.fitstudy.shared.db.StudyFolderEntity
 import com.fitstudy.shared.db.StudyNoteEntity
@@ -84,7 +87,10 @@ internal data class BackupDbSnapshot(
     val studyNoteTagCrossRefs: List<StudyNoteTagCrossRefDto> = emptyList(),
     val studySessions: List<StudySessionDto> = emptyList(),
     val examCountdowns: List<ExamCountdownDto> = emptyList(),
-    val activeTimers: List<ActiveTimerDto> = emptyList()
+    val activeTimers: List<ActiveTimerDto> = emptyList(),
+    val activeWorkoutSessions: List<ActiveWorkoutSessionDto> = emptyList(),
+    val pantryItems: List<PantryItemDto> = emptyList(),
+    val shoppingListItems: List<ShoppingListItemDto> = emptyList()
 )
 
 @Serializable
@@ -186,7 +192,8 @@ internal data class WorkoutSessionDto(
     val externalSource: String? = null,
     val externalSyncId: String? = null,
     val workoutType: String = "STRENGTH",
-    val distanceKm: Double? = null
+    val distanceKm: Double? = null,
+    val burnedKcal: Int = 0
 )
 
 @Serializable
@@ -248,7 +255,8 @@ internal data class SleepEntryDto(
     val durationMinutes: Int,
     val source: String = "MANUAL",
     val externalSource: String? = null,
-    val externalSyncId: String? = null
+    val externalSyncId: String? = null,
+    val entryType: String = "NIGHT"
 )
 
 @Serializable
@@ -322,6 +330,39 @@ internal data class ActiveTimerDto(
     val startedAtEpochMillis: Long
 )
 
+@Serializable
+internal data class ActiveWorkoutSessionDto(
+    val id: Int = 1,
+    val workoutType: String,
+    val title: String,
+    val startedAtEpochMillis: Long,
+    val accumulatedActiveSeconds: Long,
+    val pausedAtEpochMillis: Long? = null,
+    val isActive: Boolean = true
+)
+
+@Serializable
+internal data class PantryItemDto(
+    val id: Long = 0,
+    val foodItemId: Long? = null,
+    val canonicalId: String? = null,
+    val displayName: String,
+    val amount: Double,
+    val unit: String,
+    val updatedAtEpochMillis: Long = 0L
+)
+
+@Serializable
+internal data class ShoppingListItemDto(
+    val id: Long = 0,
+    val canonicalId: String? = null,
+    val displayName: String,
+    val amount: Double,
+    val unit: String,
+    val checked: Boolean = false,
+    val createdAtEpochMillis: Long = 0L
+)
+
 internal fun DatabaseSnapshot.toBackupDbSnapshot(): BackupDbSnapshot = BackupDbSnapshot(
     userProfiles = userProfiles.map { it.toDto() },
     foodItems = foodItems.map { it.toDto() },
@@ -342,7 +383,10 @@ internal fun DatabaseSnapshot.toBackupDbSnapshot(): BackupDbSnapshot = BackupDbS
     studyNoteTagCrossRefs = studyNoteTagCrossRefs.map { it.toDto() },
     studySessions = studySessions.map { it.toDto() },
     examCountdowns = examCountdowns.map { it.toDto() },
-    activeTimers = activeTimers.map { it.toDto() }
+    activeTimers = activeTimers.map { it.toDto() },
+    activeWorkoutSessions = activeWorkoutSessions.map { it.toDto() },
+    pantryItems = pantryItems.map { it.toDto() },
+    shoppingListItems = shoppingListItems.map { it.toDto() }
 )
 
 internal fun BackupDbSnapshot.toDatabaseSnapshot(): DatabaseSnapshot = DatabaseSnapshot(
@@ -365,7 +409,10 @@ internal fun BackupDbSnapshot.toDatabaseSnapshot(): DatabaseSnapshot = DatabaseS
     studyNoteTagCrossRefs = studyNoteTagCrossRefs.map { it.toEntity() },
     studySessions = studySessions.map { it.toEntity() },
     examCountdowns = examCountdowns.map { it.toEntity() },
-    activeTimers = activeTimers.map { it.toEntity() }
+    activeTimers = activeTimers.map { it.toEntity() },
+    activeWorkoutSessions = activeWorkoutSessions.map { it.toEntity() },
+    pantryItems = pantryItems.map { it.toEntity() },
+    shoppingListItems = shoppingListItems.map { it.toEntity() }
 )
 
 private fun UserProfileEntity.toDto() = UserProfileDto(
@@ -539,7 +586,8 @@ private fun WorkoutSessionEntity.toDto() = WorkoutSessionDto(
     externalSource = externalSource,
     externalSyncId = externalSyncId,
     workoutType = workoutType,
-    distanceKm = distanceKm
+    distanceKm = distanceKm,
+    burnedKcal = burnedKcal
 )
 
 private fun WorkoutSessionDto.toEntity() = WorkoutSessionEntity(
@@ -553,7 +601,8 @@ private fun WorkoutSessionDto.toEntity() = WorkoutSessionEntity(
     externalSource = externalSource,
     externalSyncId = externalSyncId,
     workoutType = workoutType,
-    distanceKm = distanceKm
+    distanceKm = distanceKm,
+    burnedKcal = burnedKcal
 )
 
 private fun WorkoutSetEntity.toDto() = WorkoutSetDto(
@@ -658,7 +707,8 @@ private fun SleepEntryEntity.toDto() = SleepEntryDto(
     durationMinutes = durationMinutes,
     source = source,
     externalSource = externalSource,
-    externalSyncId = externalSyncId
+    externalSyncId = externalSyncId,
+    entryType = entryType
 )
 
 private fun SleepEntryDto.toEntity() = SleepEntryEntity(
@@ -667,7 +717,8 @@ private fun SleepEntryDto.toEntity() = SleepEntryEntity(
     durationMinutes = durationMinutes,
     source = source,
     externalSource = externalSource,
-    externalSyncId = externalSyncId
+    externalSyncId = externalSyncId,
+    entryType = entryType
 )
 
 private fun StudyFolderEntity.toDto() = StudyFolderDto(
@@ -796,6 +847,66 @@ private fun ActiveTimerDto.toEntity() = ActiveTimerEntity(
     pausedRemainingSeconds = pausedRemainingSeconds,
     isRunning = isRunning,
     startedAtEpochMillis = startedAtEpochMillis
+)
+
+private fun ActiveWorkoutSessionEntity.toDto() = ActiveWorkoutSessionDto(
+    id = id,
+    workoutType = workoutType,
+    title = title,
+    startedAtEpochMillis = startedAtEpochMillis,
+    accumulatedActiveSeconds = accumulatedActiveSeconds,
+    pausedAtEpochMillis = pausedAtEpochMillis,
+    isActive = isActive
+)
+
+private fun ActiveWorkoutSessionDto.toEntity() = ActiveWorkoutSessionEntity(
+    id = id,
+    workoutType = workoutType,
+    title = title,
+    startedAtEpochMillis = startedAtEpochMillis,
+    accumulatedActiveSeconds = accumulatedActiveSeconds,
+    pausedAtEpochMillis = pausedAtEpochMillis,
+    isActive = isActive
+)
+
+private fun PantryItemEntity.toDto() = PantryItemDto(
+    id = id,
+    foodItemId = foodItemId,
+    canonicalId = canonicalId,
+    displayName = displayName,
+    amount = amount,
+    unit = unit,
+    updatedAtEpochMillis = updatedAtEpochMillis
+)
+
+private fun PantryItemDto.toEntity() = PantryItemEntity(
+    id = id,
+    foodItemId = foodItemId,
+    canonicalId = canonicalId,
+    displayName = displayName,
+    amount = amount,
+    unit = unit,
+    updatedAtEpochMillis = updatedAtEpochMillis
+)
+
+private fun ShoppingListItemEntity.toDto() = ShoppingListItemDto(
+    id = id,
+    canonicalId = canonicalId,
+    displayName = displayName,
+    amount = amount,
+    unit = unit,
+    checked = checked,
+    createdAtEpochMillis = createdAtEpochMillis
+)
+
+private fun ShoppingListItemDto.toEntity() = ShoppingListItemEntity(
+    id = id,
+    canonicalId = canonicalId,
+    displayName = displayName,
+    amount = amount,
+    unit = unit,
+    checked = checked,
+    createdAtEpochMillis = createdAtEpochMillis
 )
 
 @OptIn(ExperimentalEncodingApi::class)
@@ -1011,11 +1122,11 @@ class BackupManager(
     }
 
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 1
+        const val CURRENT_SCHEMA_VERSION = 2
         private const val MIN_PASSWORD_LENGTH = 6
-        private const val DEFAULT_APP_VERSION = "1.0.0"
+        private const val DEFAULT_APP_VERSION = "1.1.0"
 
-        private val SUPPORTED_SCHEMA_VERSIONS = setOf(CURRENT_SCHEMA_VERSION)
+        private val SUPPORTED_SCHEMA_VERSIONS = setOf(1, CURRENT_SCHEMA_VERSION)
         private val BACKED_UP_CATEGORIES = listOf(
             PrivateFileCategory.PROGRESS_PHOTOS,
             PrivateFileCategory.STUDY_ATTACHMENTS

@@ -498,8 +498,9 @@ class NavigationAndLockFlowTest {
 
             // Sleep entries outside [today - 6 days, today] must be ignored in both Heute and Profil & Körper
             stateHolder.logSleep(LocalDate(2026, 12, 10), 240)
-            stateHolder.logSleep(LocalDate(2026, 12, 20), 420)
-            stateHolder.logSleep(LocalDate(2026, 12, 20), 60) // nap -> 480 min (8.0h)
+            stateHolder.logSleep(LocalDate(2026, 12, 20), 360)
+            stateHolder.logSleep(LocalDate(2026, 12, 20), 420) // corrects night sleep to 7.0h (does NOT add to 13h)
+            com.fitstudy.shared.domain.body.BodyAndSleepRepository(db).addNap(LocalDate(2026, 12, 20), 60) // explicit powernap -> 480 min (8.0h)
             stateHolder.refreshDashboard()
             stateHolder.refreshProfileBody()
             assertEquals(

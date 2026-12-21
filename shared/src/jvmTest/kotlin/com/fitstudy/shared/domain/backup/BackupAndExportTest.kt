@@ -365,7 +365,7 @@ class BackupAndExportTest {
             // Restore with valid password
             val restoreResult = manager.restoreEncryptedBackup("geheim123", archiveBytes)
             val success = assertIs<RestoreResult.Success>(restoreResult)
-            assertEquals(1, success.manifest.schemaVersion)
+            assertEquals(BackupManager.CURRENT_SCHEMA_VERSION, success.manifest.schemaVersion)
             assertEquals(2, success.manifest.fileCount)
             assertEquals(clock.nowMillis, success.manifest.createdAtEpochMillis)
 

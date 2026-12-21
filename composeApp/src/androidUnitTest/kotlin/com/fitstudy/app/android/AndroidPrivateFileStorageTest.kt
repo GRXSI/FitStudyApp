@@ -100,14 +100,30 @@ class AndroidPrivateFileStorageTest {
         val adapter = AndroidBiometricAdapter(activityProvider = { null })
         assertFalse(adapter.isBiometricAvailable())
         assertFalse(adapter.authenticate(promptTitle = "Entsperren"))
+        assertFalse(adapter.authenticate(promptTitle = "   "))
+
+        assertEquals(
+            AndroidBiometricAdapter.DEFAULT_PROMPT_TITLE,
+            AndroidBiometricAdapter.normalizePromptTitle("")
+        )
+        assertEquals(
+            AndroidBiometricAdapter.DEFAULT_PROMPT_TITLE,
+            AndroidBiometricAdapter.normalizePromptTitle("   ")
+        )
+        assertEquals(
+            "Körper-Bereich entsperren",
+            AndroidBiometricAdapter.normalizePromptTitle("Körper-Bereich entsperren")
+        )
 
         // API 26-29 must avoid BIOMETRIC_STRONG | DEVICE_CREDENTIAL crash quirk
-        val api29Auth = AndroidBiometricAdapter.allowedAuthenticatorsForSdk(29)
-        assertEquals(
-            BiometricManager.Authenticators.BIOMETRIC_WEAK or
-                BiometricManager.Authenticators.DEVICE_CREDENTIAL,
-            api29Auth
-        )
+        for (sdkInt in listOf(26, 28, 29)) {
+            assertEquals(
+                BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+                AndroidBiometricAdapter.allowedAuthenticatorsForSdk(sdkInt),
+                "Expected BIOMETRIC_WEAK | DEVICE_CREDENTIAL for API $sdkInt"
+            )
+        }
 
         // API 30+ uses BIOMETRIC_STRONG | DEVICE_CREDENTIAL
         val api30Auth = AndroidBiometricAdapter.allowedAuthenticatorsForSdk(30)

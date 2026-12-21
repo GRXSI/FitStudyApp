@@ -32,17 +32,6 @@ class AndroidBiometricAdapter(
         return withContext(Dispatchers.Main.immediate) {
             if (activity.isFinishing || activity.isDestroyed) return@withContext false
 
-            val authenticators = allowedAuthenticatorsForSdk(Build.VERSION.SDK_INT)
-            val promptInfo = BiometricPrompt.PromptInfo.Builder()
-                .setTitle(promptTitle)
-                .apply {
-                    if (!promptSubtitle.isNullOrBlank()) {
-                        setSubtitle(promptSubtitle)
-                    }
-                }
-                .setAllowedAuthenticators(authenticators)
-                .build()
-
             suspendCancellableCoroutine { continuation ->
                 val executor = ContextCompat.getMainExecutor(activity)
                 val callback = object : BiometricPrompt.AuthenticationCallback() {
@@ -68,12 +57,35 @@ class AndroidBiometricAdapter(
                     }
                 }
 
-                val prompt = BiometricPrompt(activity, executor, callback)
-                continuation.invokeOnCancellation {
-                    prompt.cancelAuthentication()
-                }
                 try {
+                    val authenticators = allowedAuthenticatorsForSdk(Build.VERSION.SDK_INT)
+                    val promptInfo = BiometricPrompt.PromptInfo.Builder()
+                        .setTitle(normalizePromptTitle(promptTitle))
+                        .apply {
+                            if (!promptSubtitle.isNullOrBlank()) {
+                                setSubtitle(promptSubtitle)
+                            }
+                        }
+                        .setAllowedAuthenticators(authenticators)
+                        .build()
+
+                    val prompt = BiometricPrompt(activity, executor, callback)
+                    continuation.invokeOnCancellation {
+                        executor.execute {
+                            try {
+                                if (!activity.isFinishing && !activity.isDestroyed) {
+                                    prompt.cancelAuthentication()
+                                }
+                            } catch (_: IllegalStateException) {
+                                // Lifecycle/FragmentManager may already be torn down on cancellation.
+                            }
+                        }
+                    }
                     prompt.authenticate(promptInfo)
+                } catch (_: IllegalArgumentException) {
+                    if (continuation.isActive) {
+                        continuation.resume(false)
+                    }
                 } catch (_: IllegalStateException) {
                     if (continuation.isActive) {
                         continuation.resume(false)
@@ -84,6 +96,11 @@ class AndroidBiometricAdapter(
     }
 
     companion object {
+        internal const val DEFAULT_PROMPT_TITLE = "FitStudy entsperren"
+
+        internal fun normalizePromptTitle(rawTitle: String): String =
+            rawTitle.ifBlank { DEFAULT_PROMPT_TITLE }
+
         // On Android API 28-29, BIOMETRIC_STRONG | DEVICE_CREDENTIAL throws IllegalArgumentException
         // in AndroidX BiometricPrompt.PromptInfo.Builder; BIOMETRIC_WEAK | DEVICE_CREDENTIAL works
         // safely across API 26-29 while BIOMETRIC_STRONG | DEVICE_CREDENTIAL is used on API 30+.

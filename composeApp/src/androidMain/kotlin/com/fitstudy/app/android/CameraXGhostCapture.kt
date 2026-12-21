@@ -2,7 +2,10 @@ package com.fitstudy.app.android
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.view.Surface
 import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -53,6 +56,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
@@ -134,11 +138,7 @@ fun CameraXGhostCapture(
         } else {
             withContext(Dispatchers.Default) {
                 runCatching {
-                    BitmapFactory.decodeByteArray(
-                        previousPhotoBytes,
-                        0,
-                        previousPhotoBytes.size
-                    )?.asImageBitmap()
+                    decodeGhostOverlayBitmap(previousPhotoBytes)
                 }.getOrNull()
             }
         }
@@ -326,6 +326,89 @@ fun CameraXGhostCapture(
             }
         }
     }
+}
+
+private const val GHOST_OVERLAY_MAX_DIMENSION_PX = 1440
+
+internal data class ExifTransform(
+    val rotationDegrees: Float = 0f,
+    val scaleX: Float = 1f,
+    val scaleY: Float = 1f
+) {
+    val isIdentity: Boolean
+        get() = rotationDegrees == 0f && scaleX == 1f && scaleY == 1f
+}
+
+internal fun computeInSampleSize(
+    width: Int,
+    height: Int,
+    maxDim: Int = GHOST_OVERLAY_MAX_DIMENSION_PX
+): Int {
+    if (width <= 0 || height <= 0 || maxDim <= 0) return 1
+    var sampleSize = 1
+    while ((width / sampleSize) > maxDim || (height / sampleSize) > maxDim) {
+        sampleSize *= 2
+    }
+    return sampleSize
+}
+
+internal fun exifTransformFor(orientation: Int): ExifTransform =
+    when (orientation) {
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> ExifTransform(scaleX = -1f, scaleY = 1f)
+        ExifInterface.ORIENTATION_ROTATE_180 -> ExifTransform(rotationDegrees = 180f)
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> ExifTransform(scaleX = 1f, scaleY = -1f)
+        ExifInterface.ORIENTATION_TRANSPOSE -> ExifTransform(rotationDegrees = 90f, scaleX = -1f, scaleY = 1f)
+        ExifInterface.ORIENTATION_ROTATE_90 -> ExifTransform(rotationDegrees = 90f)
+        ExifInterface.ORIENTATION_TRANSVERSE -> ExifTransform(rotationDegrees = 270f, scaleX = -1f, scaleY = 1f)
+        ExifInterface.ORIENTATION_ROTATE_270 -> ExifTransform(rotationDegrees = 270f)
+        else -> ExifTransform()
+    }
+
+private fun decodeGhostOverlayBitmap(bytes: ByteArray): ImageBitmap? {
+    val boundsOptions = BitmapFactory.Options().apply {
+        inJustDecodeBounds = true
+    }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOptions)
+    if (boundsOptions.outWidth <= 0 || boundsOptions.outHeight <= 0) return null
+
+    val decodeOptions = BitmapFactory.Options().apply {
+        inSampleSize = computeInSampleSize(boundsOptions.outWidth, boundsOptions.outHeight)
+    }
+    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions) ?: return null
+
+    val orientation = runCatching {
+        ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(
+            ExifInterface.TAG_ORIENTATION,
+            ExifInterface.ORIENTATION_NORMAL
+        )
+    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+    val transform = exifTransformFor(orientation)
+    if (transform.isIdentity) {
+        return decoded.asImageBitmap()
+    }
+
+    val matrix = Matrix().apply {
+        if (transform.rotationDegrees != 0f) {
+            postRotate(transform.rotationDegrees)
+        }
+        if (transform.scaleX != 1f || transform.scaleY != 1f) {
+            postScale(transform.scaleX, transform.scaleY)
+        }
+    }
+    val transformed = Bitmap.createBitmap(
+        decoded,
+        0,
+        0,
+        decoded.width,
+        decoded.height,
+        matrix,
+        true
+    )
+    if (transformed !== decoded) {
+        decoded.recycle()
+    }
+    return transformed.asImageBitmap()
 }
 
 private fun extractJpegBytes(image: ImageProxy): ByteArray {

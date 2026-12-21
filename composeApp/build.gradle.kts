@@ -28,7 +28,9 @@ kotlin {
     sourceSets {
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
+            implementation(libs.androidx.fragment.ktx)
             implementation(libs.androidx.biometric)
+            implementation(libs.koin.android)
             implementation(libs.mlkit.barcode.scanning)
             implementation(libs.mlkit.text.recognition)
             implementation(libs.androidx.work.runtime.ktx)
@@ -41,6 +43,10 @@ kotlin {
         androidUnitTest.dependencies {
             implementation(libs.kotlin.test)
             implementation(libs.kotlinx.coroutines.test)
+            implementation(libs.robolectric)
+            // Host JVM unit tests (Robolectric) cannot load Android .so binaries from sqlite-bundled-android;
+            // use sqlite-bundled-jvm strictly for unit-test runtime so BundledSQLiteDriver + FTS5 match production.
+            runtimeOnly("androidx.sqlite:sqlite-bundled-jvm:${libs.versions.androidx.sqlite.get()}")
         }
 
         commonMain.dependencies {
@@ -49,6 +55,12 @@ kotlin {
             implementation(compose.foundation)
             implementation(compose.material3)
             implementation(compose.ui)
+            implementation(libs.kotlinx.datetime)
+            implementation(libs.kotlinx.coroutines.core)
+            implementation(libs.koin.core)
+            implementation(libs.koin.compose)
+            implementation(libs.androidx.room.runtime)
+            implementation(libs.androidx.sqlite.bundled)
         }
     }
 }
@@ -75,4 +87,12 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+}
+
+configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach {
+    exclude(group = "androidx.sqlite", module = "sqlite-bundled-android")
 }

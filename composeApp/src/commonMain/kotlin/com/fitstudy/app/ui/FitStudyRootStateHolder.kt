@@ -1,0 +1,1159 @@
+package com.fitstudy.app.ui
+
+import com.fitstudy.shared.core.AppClock
+import com.fitstudy.shared.core.CanonicalUnit
+import com.fitstudy.shared.core.SystemAppClock
+import com.fitstudy.shared.db.BodyMeasurementEntity
+import com.fitstudy.shared.db.ExerciseEntity
+import com.fitstudy.shared.db.FitStudyDatabase
+import com.fitstudy.shared.db.FoodItemEntity
+import com.fitstudy.shared.db.MealLogEntity
+import com.fitstudy.shared.db.ProgressPhotoEntity
+import com.fitstudy.shared.db.RecipeEntity
+import com.fitstudy.shared.db.RecoveryCheckEntity
+import com.fitstudy.shared.db.SearchResult
+import com.fitstudy.shared.db.SeedDataLoader
+import com.fitstudy.shared.db.SeedStats
+import com.fitstudy.shared.db.SleepEntryEntity
+import com.fitstudy.shared.db.StudyFolderEntity
+import com.fitstudy.shared.db.StudyNoteEntity
+import com.fitstudy.shared.db.WorkoutSessionEntity
+import com.fitstudy.shared.domain.backup.BackupManager
+import com.fitstudy.shared.domain.backup.CsvJsonExporter
+import com.fitstudy.shared.domain.backup.RestoreResult
+import com.fitstudy.shared.domain.body.BodyAndSleepRepository
+import com.fitstudy.shared.domain.body.BodyFatResult
+import com.fitstudy.shared.domain.body.NavyBodyFatCalculator
+import com.fitstudy.shared.domain.body.PhotoPose
+import com.fitstudy.shared.domain.body.ProgressPhotoRepository
+import com.fitstudy.shared.domain.body.SleepDebtCalculator
+import com.fitstudy.shared.domain.body.SleepDebtSummary
+import com.fitstudy.shared.domain.dashboard.DashboardSummary
+import com.fitstudy.shared.domain.dashboard.DashboardSummaryUseCase
+import com.fitstudy.shared.domain.dashboard.PeriodOverview
+import com.fitstudy.shared.domain.nutrition.EuNutritionLabelParser
+import com.fitstudy.shared.domain.nutrition.MacroTotals
+import com.fitstudy.shared.domain.nutrition.NutritionRepository
+import com.fitstudy.shared.domain.nutrition.OpenFoodFactsClient
+import com.fitstudy.shared.domain.nutrition.ParsedNutritionPer100
+import com.fitstudy.shared.domain.nutrition.RecipeIngredientDraft
+import com.fitstudy.shared.domain.nutrition.WaterTracker
+import com.fitstudy.shared.domain.profile.AgeCheckResult
+import com.fitstudy.shared.domain.profile.UserProfile
+import com.fitstudy.shared.domain.profile.UserProfileRepository
+import com.fitstudy.shared.domain.security.AppLockController
+import com.fitstudy.shared.domain.security.AppLockMode
+import com.fitstudy.shared.domain.security.AppTab
+import com.fitstudy.shared.domain.study.ExamCountdownStatus
+import com.fitstudy.shared.domain.study.PomodoroConfig
+import com.fitstudy.shared.domain.study.PomodoroEngine
+import com.fitstudy.shared.domain.study.StudyRepository
+import com.fitstudy.shared.domain.training.ActiveTimerState
+import com.fitstudy.shared.domain.training.ExerciseSessionRecord
+import com.fitstudy.shared.domain.training.ProgressionEngine
+import com.fitstudy.shared.domain.training.ProgressionFeedback
+import com.fitstudy.shared.domain.training.RecoveryHint
+import com.fitstudy.shared.domain.training.SetEntry
+import com.fitstudy.shared.domain.training.TimerEngine
+import com.fitstudy.shared.domain.training.WorkoutRepository
+import com.fitstudy.shared.domain.training.WorkoutSetInput
+import com.fitstudy.shared.domain.training.WorkoutType
+import com.fitstudy.shared.ports.AiVisionPort
+import com.fitstudy.shared.ports.BackupCryptoPort
+import com.fitstudy.shared.ports.BiometricPort
+import com.fitstudy.shared.ports.FileStoragePort
+import com.fitstudy.shared.ports.TimerKind
+import com.fitstudy.shared.ports.TimerServicePort
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.datetime.DatePeriod
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.minus
+
+enum class OverviewPeriod(val labelDe: String, val days: Int) {
+    WEEK("7 Tage", 7),
+    MONTH("30 Tage", 30)
+}
+
+data class OnboardingSubmitResult(
+    val accepted: Boolean,
+    val error: String? = null
+)
+
+data class DraftWorkoutSet(
+    val exerciseId: Long,
+    val exerciseName: String,
+    val weightKg: Double,
+    val reps: Int,
+    val isWarmup: Boolean = false
+)
+
+data class FitStudyUiState(
+    val isInitializing: Boolean = true,
+    val seedStats: SeedStats? = null,
+    val today: LocalDate = LocalDate(2026, 1, 1),
+    val requiresOnboarding: Boolean = true,
+    val onboardingError: String? = null,
+    val profile: UserProfile? = null,
+    val lockMode: AppLockMode = AppLockMode.OFF,
+    val isSessionUnlocked: Boolean = false,
+    val showLockGate: Boolean = false,
+    val pendingLockedTab: AppTab? = null,
+    val selectedTab: AppTab = AppTab.TODAY,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null,
+
+    // Heute / Dashboard
+    val dashboardSummary: DashboardSummary? = null,
+    val overviewPeriod: OverviewPeriod = OverviewPeriod.WEEK,
+    val periodOverview: PeriodOverview? = null,
+
+    // Ernährung
+    val foodSearchQuery: String = "",
+    val foodSearchResults: List<FoodItemEntity> = emptyList(),
+    val mealLogsToday: List<MealLogEntity> = emptyList(),
+    val dailyMacros: MacroTotals = MacroTotals(0, 0.0, 0.0, 0.0),
+    val dailyWaterMl: Int = 0,
+    val waterReminderEnabled: Boolean = false,
+    val recipes: List<RecipeEntity> = emptyList(),
+    val lastParsedLabel: ParsedNutritionPer100? = null,
+    val barcodeStatus: String? = null,
+
+    // Training
+    val selectedWorkoutType: WorkoutType = WorkoutType.STRENGTH,
+    val favoriteExercises: List<ExerciseEntity> = emptyList(),
+    val exerciseSearchQuery: String = "",
+    val exerciseCatalog: List<ExerciseEntity> = emptyList(),
+    val sessionsToday: List<WorkoutSessionEntity> = emptyList(),
+    val draftSets: List<DraftWorkoutSet> = emptyList(),
+    val lastProgressionFeedback: ProgressionFeedback? = null,
+    val activeTimer: ActiveTimerState? = null,
+    val activeTimerRemainingSeconds: Int = 0,
+    val recoveryChecksToday: List<RecoveryCheckEntity> = emptyList(),
+    val lastRecoveryHint: RecoveryHint? = null,
+
+    // Lernen
+    val currentFolderId: Long? = null,
+    val folderBreadcrumbs: List<StudyFolderEntity> = emptyList(),
+    val foldersInCurrent: List<StudyFolderEntity> = emptyList(),
+    val notesInCurrent: List<StudyNoteEntity> = emptyList(),
+    val studySearchQuery: String = "",
+    val studySearchResults: List<SearchResult> = emptyList(),
+    val upcomingExams: List<ExamCountdownStatus> = emptyList(),
+    val studyMinutesToday: Int = 0,
+    val pomodoroConfig: PomodoroConfig = PomodoroConfig(),
+    val completedPomodoroCycles: Int = 0,
+
+    // Profil & Körper
+    val measurements: List<BodyMeasurementEntity> = emptyList(),
+    val recentSleep: List<SleepEntryEntity> = emptyList(),
+    val sleepDebtSummary: SleepDebtSummary? = null,
+    val lastNavyBodyFat: BodyFatResult? = null,
+    val selectedPhotoPose: PhotoPose = PhotoPose.FRONT,
+    val photosForPose: List<ProgressPhotoEntity> = emptyList(),
+    val latestGhostPhotoBytes: ByteArray? = null,
+    val compareBeforePhotoBytes: ByteArray? = null,
+    val compareAfterPhotoBytes: ByteArray? = null,
+    val compareBeforeLabel: String = "",
+    val compareAfterLabel: String = ""
+)
+
+class FitStudyRootStateHolder(
+    private val db: FitStudyDatabase,
+    private val clock: AppClock = SystemAppClock(),
+    private val biometricPort: BiometricPort,
+    private val fileStoragePort: FileStoragePort,
+    val aiVisionPort: AiVisionPort,
+    private val timerServicePort: TimerServicePort,
+    private val backupCryptoPort: BackupCryptoPort,
+    private val openFoodFactsClient: OpenFoodFactsClient = OpenFoodFactsClient(db),
+    private val userProfileRepository: UserProfileRepository = UserProfileRepository(db, clock),
+    private val nutritionRepository: NutritionRepository = NutritionRepository(db, clock),
+    private val waterTracker: WaterTracker = WaterTracker(db, clock),
+    private val workoutRepository: WorkoutRepository = WorkoutRepository(db, clock),
+    private val bodyAndSleepRepository: BodyAndSleepRepository = BodyAndSleepRepository(db, clock),
+    private val progressPhotoRepository: ProgressPhotoRepository = ProgressPhotoRepository(db, fileStoragePort, clock),
+    private val studyRepository: StudyRepository = StudyRepository(db, clock),
+    private val backupManager: BackupManager = BackupManager(db, fileStoragePort, backupCryptoPort, clock),
+    private val dashboardSummaryUseCase: DashboardSummaryUseCase = DashboardSummaryUseCase(
+        db = db,
+        clock = clock,
+        userProfileRepository = userProfileRepository,
+        nutritionRepository = nutritionRepository,
+        waterTracker = waterTracker,
+        workoutRepository = workoutRepository,
+        bodyAndSleepRepository = bodyAndSleepRepository,
+        studyRepository = studyRepository
+    )
+) {
+    private val _state = MutableStateFlow(FitStudyUiState(today = clock.today()))
+    val state: StateFlow<FitStudyUiState> = _state.asStateFlow()
+
+    suspend fun initialize() {
+        val seedStats = SeedDataLoader.seedIfEmpty(db)
+        val today = clock.today()
+        val profile = userProfileRepository.loadProfile()
+        val lockMode = parseLockMode(profile?.lockMode)
+        val activeTimer = workoutRepository.loadActiveTimer()
+        val remaining = activeTimer?.let { TimerEngine.remainingSeconds(it, clock.nowEpochMillis()) } ?: 0
+
+        _state.update { current ->
+            val shouldLock = profile != null && AppLockController.requiresAuth(
+                mode = lockMode,
+                targetTab = current.selectedTab,
+                isSessionUnlocked = current.isSessionUnlocked
+            )
+            current.copy(
+                isInitializing = false,
+                seedStats = seedStats,
+                today = today,
+                profile = profile,
+                requiresOnboarding = profile == null,
+                lockMode = lockMode,
+                showLockGate = shouldLock,
+                activeTimer = activeTimer,
+                activeTimerRemainingSeconds = remaining
+            )
+        }
+
+        refreshDashboard()
+        refreshTab(_state.value.selectedTab)
+    }
+
+    suspend fun submitOnboarding(profile: UserProfile): OnboardingSubmitResult {
+        val check = userProfileRepository.saveProfile(profile)
+        return when (check) {
+            is AgeCheckResult.RejectedUnderage -> {
+                _state.update {
+                    it.copy(
+                        requiresOnboarding = true,
+                        onboardingError = check.message
+                    )
+                }
+                OnboardingSubmitResult(accepted = false, error = check.message)
+            }
+
+            is AgeCheckResult.Allowed -> {
+                val lockMode = parseLockMode(profile.lockMode)
+                _state.update {
+                    it.copy(
+                        profile = profile,
+                        requiresOnboarding = false,
+                        onboardingError = null,
+                        lockMode = lockMode,
+                        showLockGate = false,
+                        statusMessage = "Profil gespeichert. Willkommen bei FitStudy!"
+                    )
+                }
+                refreshDashboard()
+                refreshTab(_state.value.selectedTab)
+                OnboardingSubmitResult(accepted = true)
+            }
+        }
+    }
+
+    suspend fun setLockMode(mode: AppLockMode) {
+        val currentProfile = _state.value.profile
+        val updatedProfile = currentProfile?.copy(lockMode = mode.name)
+        if (updatedProfile != null) {
+            userProfileRepository.saveProfile(updatedProfile)
+        }
+        _state.update { current ->
+            val unlocked = if (mode == AppLockMode.OFF) true else false
+            val mustLockNow = AppLockController.requiresAuth(mode, current.selectedTab, unlocked)
+            current.copy(
+                profile = updatedProfile ?: current.profile,
+                lockMode = mode,
+                isSessionUnlocked = unlocked,
+                showLockGate = mustLockNow,
+                pendingLockedTab = if (mustLockNow) current.selectedTab else null,
+                statusMessage = "App-Sperre geändert: ${lockModeLabel(mode)}"
+            )
+        }
+    }
+
+    fun selectTab(tab: AppTab) {
+        _state.update { current ->
+            val requiresAuth = AppLockController.requiresAuth(
+                mode = current.lockMode,
+                targetTab = tab,
+                isSessionUnlocked = current.isSessionUnlocked
+            )
+            if (requiresAuth) {
+                current.copy(
+                    showLockGate = true,
+                    pendingLockedTab = tab
+                )
+            } else {
+                current.copy(
+                    selectedTab = tab,
+                    showLockGate = false,
+                    pendingLockedTab = null
+                )
+            }
+        }
+    }
+
+    suspend fun attemptBiometricUnlock(): Boolean {
+        val ok = biometricPort.authenticate(
+            promptTitle = "FitStudy entsperren",
+            promptSubtitle = "Bitte bestätige deine Identität für deine geschützten Daten."
+        )
+        if (ok) {
+            val targetTab = _state.value.pendingLockedTab ?: _state.value.selectedTab
+            _state.update {
+                it.copy(
+                    isSessionUnlocked = true,
+                    showLockGate = false,
+                    pendingLockedTab = null,
+                    selectedTab = targetTab,
+                    errorMessage = null
+                )
+            }
+            refreshTab(targetTab)
+        }
+        return ok
+    }
+
+    fun onAppBackgrounded() {
+        _state.update { current ->
+            if (current.lockMode == AppLockMode.OFF) {
+                current
+            } else {
+                val mustLock = AppLockController.requiresAuth(
+                    mode = current.lockMode,
+                    targetTab = current.selectedTab,
+                    isSessionUnlocked = false
+                )
+                current.copy(
+                    isSessionUnlocked = false,
+                    showLockGate = mustLock,
+                    pendingLockedTab = if (mustLock) current.selectedTab else null
+                )
+            }
+        }
+    }
+
+    fun dismissMessages() {
+        _state.update { it.copy(statusMessage = null, errorMessage = null) }
+    }
+
+    fun reportError(message: String) {
+        _state.update { it.copy(errorMessage = message) }
+    }
+
+    fun reportStatus(message: String) {
+        _state.update { it.copy(statusMessage = message) }
+    }
+
+    // --- Dashboard ---
+
+    suspend fun refreshDashboard() {
+        val today = clock.today()
+        val summary = dashboardSummaryUseCase.loadToday(today)
+        val period = _state.value.overviewPeriod
+        val startDate = today.minus(DatePeriod(days = period.days - 1))
+        val overview = dashboardSummaryUseCase.loadPeriodOverview(startDate, today)
+        _state.update {
+            it.copy(
+                today = today,
+                dashboardSummary = summary,
+                periodOverview = overview,
+                dailyWaterMl = summary.waterMl,
+                dailyMacros = summary.consumedMacros,
+                studyMinutesToday = summary.studyMinutesToday,
+                sleepDebtSummary = summary.sleepSummary
+            )
+        }
+    }
+
+    suspend fun setOverviewPeriod(period: OverviewPeriod) {
+        _state.update { it.copy(overviewPeriod = period) }
+        refreshDashboard()
+    }
+
+    suspend fun addQuickWater(amountMl: Int) {
+        waterTracker.addWater(clock.today(), amountMl)
+        refreshDashboard()
+        if (_state.value.selectedTab == AppTab.NUTRITION) {
+            refreshNutrition()
+        }
+        _state.update { it.copy(statusMessage = "+$amountMl ml Wasser erfasst.") }
+    }
+
+    suspend fun refreshTab(tab: AppTab) {
+        when (tab) {
+            AppTab.TODAY -> refreshDashboard()
+            AppTab.NUTRITION -> refreshNutrition()
+            AppTab.TRAINING -> refreshTraining()
+            AppTab.STUDY -> refreshStudy()
+            AppTab.PROFILE_BODY -> refreshProfileBody()
+        }
+    }
+
+    // --- Nutrition ---
+
+    suspend fun refreshNutrition() {
+        val today = clock.today()
+        val meals = db.mealLogDao().entriesForDate(today.toString())
+        val macros = nutritionRepository.dailyTotals(today)
+        val water = waterTracker.dailyWaterMl(today)
+        val recipes = db.recipeDao().getAll()
+        val query = _state.value.foodSearchQuery
+        val searchResults = if (query.isBlank()) {
+            db.foodDao().getAll().take(30)
+        } else {
+            nutritionRepository.searchFoods(query)
+        }
+        _state.update {
+            it.copy(
+                today = today,
+                mealLogsToday = meals,
+                dailyMacros = macros,
+                dailyWaterMl = water,
+                recipes = recipes,
+                foodSearchResults = searchResults
+            )
+        }
+    }
+
+    suspend fun searchFoods(query: String) {
+        _state.update { it.copy(foodSearchQuery = query) }
+        val results = if (query.isBlank()) {
+            db.foodDao().getAll().take(30)
+        } else {
+            nutritionRepository.searchFoods(query)
+        }
+        _state.update { it.copy(foodSearchResults = results) }
+    }
+
+    suspend fun logFoodMeal(
+        food: FoodItemEntity,
+        amount: Double,
+        unit: CanonicalUnit,
+        mealSlot: String
+    ) {
+        try {
+            nutritionRepository.logMeal(
+                date = clock.today(),
+                mealSlot = mealSlot,
+                foodItem = food,
+                amount = amount,
+                unit = unit
+            )
+            refreshNutrition()
+            refreshDashboard()
+            _state.update { it.copy(statusMessage = "${food.name} hinzugefügt.") }
+        } catch (e: Exception) {
+            _state.update { it.copy(errorMessage = e.message ?: "Mahlzeit konnte nicht gespeichert werden.") }
+        }
+    }
+
+    suspend fun logManualFoodAndMeal(
+        name: String,
+        kcalPer100g: Int,
+        proteinG: Double,
+        carbsG: Double,
+        fatG: Double,
+        amountGrams: Double,
+        mealSlot: String
+    ) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty() || amountGrams <= 0.0) {
+            _state.update { it.copy(errorMessage = "Bitte Name und Menge (> 0 g) angeben.") }
+            return
+        }
+        val food = FoodItemEntity(
+            name = trimmed,
+            kcalPer100g = kcalPer100g.coerceAtLeast(0),
+            proteinPer100g = proteinG.coerceAtLeast(0.0),
+            carbsPer100g = carbsG.coerceAtLeast(0.0),
+            fatPer100g = fatG.coerceAtLeast(0.0),
+            sourceAttribution = "Manueller Eintrag"
+        )
+        val id = db.foodDao().insert(food)
+        val persisted = db.foodDao().getById(id) ?: food.copy(id = id)
+        logFoodMeal(persisted, amountGrams, CanonicalUnit.GRAM, mealSlot)
+    }
+
+    suspend fun lookupBarcode(barcode: String): FoodItemEntity? {
+        val clean = barcode.trim()
+        if (clean.isEmpty()) {
+            _state.update { it.copy(barcodeStatus = "Bitte einen gültigen Barcode eingeben.") }
+            return null
+        }
+        val found = openFoodFactsClient.fetchByBarcode(clean)
+        if (found != null) {
+            _state.update {
+                it.copy(
+                    barcodeStatus = "Gefunden: ${found.name} (${found.kcalPer100g} kcal/100g) · ${found.sourceAttribution}",
+                    foodSearchQuery = found.name,
+                    foodSearchResults = listOf(found)
+                )
+            }
+        } else {
+            _state.update {
+                it.copy(barcodeStatus = "Kein Produkt zu Barcode '$clean' gefunden (offline oder unbekannt).")
+            }
+        }
+        return found
+    }
+
+    suspend fun scanImageForNutrition(imageBytes: ByteArray) {
+        if (!aiVisionPort.isAvailable()) {
+            _state.update {
+                it.copy(barcodeStatus = "On-Device-Scanner (ML Kit) ist auf diesem Gerät nicht verfügbar.")
+            }
+            return
+        }
+        val candidates = aiVisionPort.recognizeFoods(imageBytes)
+        if (candidates.isEmpty()) {
+            _state.update {
+                it.copy(barcodeStatus = "Kein Barcode oder Nährwertetikett erkannt.")
+            }
+            return
+        }
+        val barcodeHit = candidates.firstOrNull { it.name.startsWith("barcode:") }
+            ?.name?.removePrefix("barcode:")?.trim()
+        if (!barcodeHit.isNullOrEmpty()) {
+            lookupBarcode(barcodeHit)
+            return
+        }
+        val ocrRaw = candidates.joinToString("\n") { it.name }
+        val parsed = EuNutritionLabelParser.parse(ocrRaw)
+        _state.update {
+            it.copy(
+                lastParsedLabel = parsed,
+                barcodeStatus = "Etikett ausgelesen: ${parsed.kcal ?: "?"} kcal, E ${parsed.proteinGrams ?: "?"} g, KH ${parsed.carbsGrams ?: "?"} g, F ${parsed.fatGrams ?: "?"} g"
+            )
+        }
+    }
+
+    suspend fun saveRecipe(
+        name: String,
+        servings: Int,
+        ingredients: List<RecipeIngredientDraft>
+    ) {
+        try {
+            nutritionRepository.saveRecipe(name, servings, ingredients)
+            refreshNutrition()
+            _state.update { it.copy(statusMessage = "Rezept '$name' gespeichert.") }
+        } catch (e: Exception) {
+            _state.update { it.copy(errorMessage = e.message ?: "Rezept konnte nicht gespeichert werden.") }
+        }
+    }
+
+    fun setWaterReminderEnabled(enabled: Boolean) {
+        _state.update {
+            it.copy(
+                waterReminderEnabled = enabled,
+                statusMessage = if (enabled) {
+                    "Trink-Erinnerung aktiviert (alle 2 Stunden)."
+                } else {
+                    "Trink-Erinnerung deaktiviert."
+                }
+            )
+        }
+    }
+
+    // --- Training ---
+
+    suspend fun refreshTraining() {
+        val today = clock.today()
+        val favorites = workoutRepository.listFavorites()
+        val query = _state.value.exerciseSearchQuery
+        val catalog = if (query.isBlank()) {
+            db.exerciseDao().getAll()
+        } else {
+            val hits = db.searchDao().search(query)
+            hits.filter { it.entityType == "EXERCISE" }
+                .mapNotNull { db.exerciseDao().getById(it.entityId) }
+        }
+        val sessions = workoutRepository.sessionsForDate(today)
+        val recovery = workoutRepository.recoveryChecksForDate(today)
+        val activeTimer = workoutRepository.loadActiveTimer()
+        val remaining = activeTimer?.let { TimerEngine.remainingSeconds(it, clock.nowEpochMillis()) } ?: 0
+        _state.update {
+            it.copy(
+                today = today,
+                favoriteExercises = favorites,
+                exerciseCatalog = catalog,
+                sessionsToday = sessions,
+                recoveryChecksToday = recovery,
+                activeTimer = activeTimer,
+                activeTimerRemainingSeconds = remaining
+            )
+        }
+    }
+
+    fun selectWorkoutType(type: WorkoutType) {
+        _state.update { it.copy(selectedWorkoutType = type) }
+    }
+
+    suspend fun searchExercises(query: String) {
+        _state.update { it.copy(exerciseSearchQuery = query) }
+        val catalog = if (query.isBlank()) {
+            db.exerciseDao().getAll()
+        } else {
+            val hits = db.searchDao().search(query)
+            hits.filter { it.entityType == "EXERCISE" }
+                .mapNotNull { db.exerciseDao().getById(it.entityId) }
+        }
+        _state.update { it.copy(exerciseCatalog = catalog) }
+    }
+
+    suspend fun toggleExerciseFavorite(exerciseId: Long) {
+        try {
+            workoutRepository.toggleFavoriteExercise(exerciseId)
+            refreshTraining()
+        } catch (e: Exception) {
+            _state.update { it.copy(errorMessage = e.message ?: "Favorit konnte nicht geändert werden.") }
+        }
+    }
+
+    suspend fun addDraftSet(
+        exercise: ExerciseEntity,
+        weightKg: Double,
+        reps: Int,
+        isWarmup: Boolean = false
+    ) {
+        if (weightKg < 0.0 || reps <= 0) {
+            _state.update { it.copy(errorMessage = "Bitte gültiges Gewicht (>= 0 kg) und Wiederholungen (> 0) eingeben.") }
+            return
+        }
+        val nextDrafts = _state.value.draftSets + DraftWorkoutSet(
+            exerciseId = exercise.id,
+            exerciseName = exercise.name,
+            weightKg = weightKg,
+            reps = reps,
+            isWarmup = isWarmup
+        )
+        val workingForExercise = nextDrafts.filter { it.exerciseId == exercise.id && !it.isWarmup }
+        val feedback = if (workingForExercise.isNotEmpty()) {
+            val history = workoutRepository.exerciseHistory(exercise.id)
+            ProgressionEngine.evaluateSession(
+                history = history,
+                current = ExerciseSessionRecord(
+                    sets = workingForExercise.map { SetEntry(reps = it.reps, weightKg = it.weightKg) }
+                )
+            )
+        } else {
+            _state.value.lastProgressionFeedback
+        }
+        _state.update {
+            it.copy(
+                draftSets = nextDrafts,
+                lastProgressionFeedback = feedback,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun removeDraftSet(index: Int) {
+        _state.update { current ->
+            if (index !in current.draftSets.indices) return@update current
+            current.copy(draftSets = current.draftSets.toMutableList().apply { removeAt(index) })
+        }
+    }
+
+    suspend fun saveWorkoutSession(
+        title: String,
+        durationMinutes: Int?,
+        distanceKm: Double?,
+        notes: String
+    ) {
+        val current = _state.value
+        val effectiveTitle = title.trim().ifEmpty { workoutTypeLabel(current.selectedWorkoutType) }
+        val setInputs = current.draftSets.map { draft ->
+            WorkoutSetInput(
+                exerciseId = draft.exerciseId,
+                weightKg = draft.weightKg,
+                reps = draft.reps,
+                isWarmup = draft.isWarmup,
+                completed = true
+            )
+        }
+        try {
+            workoutRepository.logWorkout(
+                date = clock.today(),
+                title = effectiveTitle,
+                type = current.selectedWorkoutType,
+                sets = setInputs,
+                durationMinutes = durationMinutes,
+                distanceKm = distanceKm,
+                notes = notes
+            )
+            _state.update {
+                it.copy(
+                    draftSets = emptyList(),
+                    statusMessage = "Training '$effectiveTitle' gespeichert."
+                )
+            }
+            refreshTraining()
+            refreshDashboard()
+        } catch (e: Exception) {
+            _state.update { it.copy(errorMessage = e.message ?: "Training konnte nicht gespeichert werden.") }
+        }
+    }
+
+    suspend fun startTimer(kind: TimerKind, label: String, durationSeconds: Int) {
+        val now = clock.nowEpochMillis()
+        val timer = TimerEngine.start(kind = kind, durationSeconds = durationSeconds, nowEpochMillis = now, label = label)
+        workoutRepository.saveActiveTimer(timer)
+        timerServicePort.startTimer(
+            kind = kind,
+            label = label,
+            durationSeconds = durationSeconds,
+            targetEndEpochMillis = timer.endEpochMillis
+        )
+        _state.update {
+            it.copy(
+                activeTimer = timer,
+                activeTimerRemainingSeconds = durationSeconds
+            )
+        }
+    }
+
+    suspend fun pauseActiveTimer() {
+        val current = _state.value.activeTimer ?: return
+        val paused = TimerEngine.pause(current, clock.nowEpochMillis())
+        workoutRepository.saveActiveTimer(paused)
+        timerServicePort.pauseTimer(paused.kind)
+        _state.update {
+            it.copy(
+                activeTimer = paused,
+                activeTimerRemainingSeconds = paused.pausedRemainingSeconds ?: 0
+            )
+        }
+    }
+
+    suspend fun resumeActiveTimer() {
+        val current = _state.value.activeTimer ?: return
+        val resumed = TimerEngine.resume(current, clock.nowEpochMillis())
+        workoutRepository.saveActiveTimer(resumed)
+        val remaining = TimerEngine.remainingSeconds(resumed, clock.nowEpochMillis())
+        timerServicePort.startTimer(
+            kind = resumed.kind,
+            label = resumed.label,
+            durationSeconds = maxOf(1, remaining),
+            targetEndEpochMillis = resumed.endEpochMillis
+        )
+        _state.update {
+            it.copy(
+                activeTimer = resumed,
+                activeTimerRemainingSeconds = remaining
+            )
+        }
+    }
+
+    suspend fun cancelActiveTimer() {
+        val current = _state.value.activeTimer ?: return
+        workoutRepository.clearActiveTimer()
+        timerServicePort.cancelTimer(current.kind)
+        _state.update {
+            it.copy(
+                activeTimer = null,
+                activeTimerRemainingSeconds = 0
+            )
+        }
+    }
+
+    fun refreshTimerTick() {
+        val timer = _state.value.activeTimer ?: return
+        val remaining = TimerEngine.remainingSeconds(timer, clock.nowEpochMillis())
+        _state.update { it.copy(activeTimerRemainingSeconds = remaining) }
+    }
+
+    suspend fun saveRecoveryCheck(soreness: Int, stress: Int, energy: Int, notes: String) {
+        val sleepDebt = _state.value.sleepDebtSummary?.deficitHours
+        val hint = workoutRepository.saveRecoveryCheck(
+            date = clock.today(),
+            soreness = soreness,
+            stress = stress,
+            energy = energy,
+            notes = notes,
+            sleepDebtHours = sleepDebt
+        )
+        refreshTraining()
+        _state.update {
+            it.copy(
+                lastRecoveryHint = hint,
+                statusMessage = "Erholungs-Check gespeichert."
+            )
+        }
+    }
+
+    // --- Study ---
+
+    suspend fun refreshStudy() {
+        val today = clock.today()
+        val folderId = _state.value.currentFolderId
+        val folders = studyRepository.listFolders(folderId)
+        val notes = studyRepository.listNotesInFolder(folderId)
+        val exams = studyRepository.listUpcomingExams(today)
+        val minutes = studyRepository.totalStudyMinutesOnDate(today)
+        val breadcrumbs = buildBreadcrumbs(folderId)
+        val query = _state.value.studySearchQuery
+        val searchResults = if (query.isBlank()) emptyList() else studyRepository.searchFts(query)
+        val activeTimer = workoutRepository.loadActiveTimer()
+        val remaining = activeTimer?.let { TimerEngine.remainingSeconds(it, clock.nowEpochMillis()) } ?: 0
+
+        _state.update {
+            it.copy(
+                today = today,
+                folderBreadcrumbs = breadcrumbs,
+                foldersInCurrent = folders,
+                notesInCurrent = notes,
+                upcomingExams = exams,
+                studyMinutesToday = minutes,
+                studySearchResults = searchResults,
+                activeTimer = activeTimer,
+                activeTimerRemainingSeconds = remaining
+            )
+        }
+    }
+
+    private suspend fun buildBreadcrumbs(folderId: Long?): List<StudyFolderEntity> {
+        val chain = mutableListOf<StudyFolderEntity>()
+        var currentId = folderId
+        val visited = mutableSetOf<Long>()
+        while (currentId != null && visited.add(currentId)) {
+            val folder = db.studyFolderDao().getById(currentId) ?: break
+            chain.add(folder)
+            currentId = folder.parentFolderId
+        }
+        return chain.reversed()
+    }
+
+    suspend fun openFolder(folderId: Long?) {
+        _state.update { it.copy(currentFolderId = folderId) }
+        refreshStudy()
+    }
+
+    suspend fun navigateFolderUp() {
+        val currentId = _state.value.currentFolderId ?: return
+        val parentId = db.studyFolderDao().getById(currentId)?.parentFolderId
+        openFolder(parentId)
+    }
+
+    suspend fun createFolder(name: String) {
+        try {
+            studyRepository.createFolder(name, _state.value.currentFolderId)
+            refreshStudy()
+            _state.update { it.copy(statusMessage = "Ordner '${name.trim()}' erstellt.") }
+        } catch (e: Exception) {
+            _state.update { it.copy(errorMessage = e.message ?: "Ordner konnte nicht erstellt werden.") }
+        }
+    }
+
+    suspend fun saveNote(title: String, markdown: String, tagsCsv: String, existingNoteId: Long = 0L) {
+        try {
+            val tags = tagsCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            studyRepository.saveNote(
+                folderId = _state.value.currentFolderId,
+                title = title,
+                markdown = markdown,
+                tags = tags,
+                existingNoteId = existingNoteId
+            )
+            refreshStudy()
+            _state.update { it.copy(statusMessage = "Notiz '${title.trim()}' gespeichert.") }
+        } catch (e: Exception) {
+            _state.update { it.copy(errorMessage = e.message ?: "Notiz konnte nicht gespeichert werden.") }
+        }
+    }
+
+    suspend fun searchStudyFts(query: String) {
+        _state.update { it.copy(studySearchQuery = query) }
+        val hits = if (query.isBlank()) emptyList() else studyRepository.searchFts(query)
+        _state.update { it.copy(studySearchResults = hits) }
+    }
+
+    suspend fun createExam(title: String, examDate: LocalDate, targetHours: Double) {
+        try {
+            studyRepository.saveExamCountdown(
+                title = title,
+                examDate = examDate,
+                targetHours = targetHours,
+                folderId = _state.value.currentFolderId
+            )
+            refreshStudy()
+            refreshDashboard()
+            _state.update { it.copy(statusMessage = "Prüfung '${title.trim()}' angelegt.") }
+        } catch (e: Exception) {
+            _state.update { it.copy(errorMessage = e.message ?: "Prüfung konnte nicht gespeichert werden.") }
+        }
+    }
+
+    suspend fun logStudySession(durationMinutes: Int, isReading: Boolean, note: String) {
+        try {
+            studyRepository.logStudySession(
+                folderId = _state.value.currentFolderId,
+                durationMinutes = durationMinutes,
+                isReading = isReading,
+                date = clock.today(),
+                note = note.ifBlank { null }
+            )
+            refreshStudy()
+            refreshDashboard()
+            val label = if (isReading) "Lesezeit" else "Lernzeit"
+            _state.update { it.copy(statusMessage = "$durationMinutes Min. $label eingetragen.") }
+        } catch (e: Exception) {
+            _state.update { it.copy(errorMessage = e.message ?: "Einheit konnte nicht gespeichert werden.") }
+        }
+    }
+
+    fun selectPomodoroPreset(config: PomodoroConfig) {
+        _state.update { it.copy(pomodoroConfig = config) }
+    }
+
+    suspend fun startPomodoroFocus() {
+        val config = _state.value.pomodoroConfig
+        val now = clock.nowEpochMillis()
+        val timer = PomodoroEngine.startFocusTimer(config, now, "Pomodoro-Fokus (${config.focusMinutes} Min.)")
+        workoutRepository.saveActiveTimer(timer)
+        timerServicePort.startTimer(
+            kind = timer.kind,
+            label = timer.label,
+            durationSeconds = config.focusMinutes * 60,
+            targetEndEpochMillis = timer.endEpochMillis
+        )
+        _state.update {
+            it.copy(
+                activeTimer = timer,
+                activeTimerRemainingSeconds = config.focusMinutes * 60
+            )
+        }
+    }
+
+    suspend fun advancePomodoroPhase() {
+        val current = _state.value
+        val activeKind = current.activeTimer?.kind ?: TimerKind.STUDY_POMODORO_FOCUS
+        val completed = if (activeKind == TimerKind.STUDY_POMODORO_FOCUS) {
+            current.completedPomodoroCycles + 1
+        } else {
+            current.completedPomodoroCycles
+        }
+        val (nextKind, nextMinutes) = PomodoroEngine.nextPhase(
+            currentKind = activeKind,
+            completedFocusCycles = completed,
+            config = current.pomodoroConfig
+        )
+        val label = if (nextKind == TimerKind.STUDY_POMODORO_FOCUS) {
+            "Pomodoro-Fokus ($nextMinutes Min.)"
+        } else {
+            "Pomodoro-Pause ($nextMinutes Min.)"
+        }
+        _state.update { it.copy(completedPomodoroCycles = completed) }
+        startTimer(nextKind, label, nextMinutes * 60)
+    }
+
+    // --- Profile & Body ---
+
+    suspend fun refreshProfileBody() {
+        val today = clock.today()
+        val measurements = bodyAndSleepRepository.listMeasurements()
+        val sleep = bodyAndSleepRepository.recentSleep(7)
+        val sleepTarget = _state.value.profile?.sleepTargetHours ?: 8.0
+        val sleepDebt = SleepDebtCalculator.calculateDebt(sleep, sleepTarget)
+        val pose = _state.value.selectedPhotoPose
+        val photos = progressPhotoRepository.listByPose(pose)
+        val ghostBytes = photos.firstOrNull()?.let { entry ->
+            runCatching { progressPhotoRepository.readPhotoBytes(entry) }.getOrNull()
+        }
+
+        val beforeEntry = photos.lastOrNull()
+        val afterEntry = photos.firstOrNull()?.takeIf { photos.size >= 2 }
+        val beforeBytes = beforeEntry?.takeIf { afterEntry != null }?.let {
+            runCatching { progressPhotoRepository.readPhotoBytes(it) }.getOrNull()
+        }
+        val afterBytes = afterEntry?.let {
+            runCatching { progressPhotoRepository.readPhotoBytes(it) }.getOrNull()
+        }
+
+        _state.update {
+            it.copy(
+                today = today,
+                measurements = measurements,
+                recentSleep = sleep,
+                sleepDebtSummary = sleepDebt,
+                photosForPose = photos,
+                latestGhostPhotoBytes = ghostBytes,
+                compareBeforePhotoBytes = beforeBytes,
+                compareAfterPhotoBytes = afterBytes,
+                compareBeforeLabel = beforeEntry?.dateIso.orEmpty(),
+                compareAfterLabel = afterEntry?.dateIso.orEmpty()
+            )
+        }
+    }
+
+    suspend fun saveMeasurementWithNavyBodyFat(
+        weightKg: Double?,
+        neckCm: Double?,
+        waistCm: Double?,
+        hipCm: Double?,
+        chestCm: Double?,
+        armCm: Double?,
+        thighCm: Double?,
+        notes: String
+    ) {
+        val profile = _state.value.profile
+        val navyResult = if (profile != null && neckCm != null && waistCm != null) {
+            NavyBodyFatCalculator.calculate(
+                sex = profile.sex,
+                heightCm = profile.heightCm,
+                neckCm = neckCm,
+                waistCm = waistCm,
+                hipCm = hipCm
+            )
+        } else {
+            null
+        }
+
+        val computedBodyFat = (navyResult as? BodyFatResult.Valid)?.percent
+        try {
+            bodyAndSleepRepository.logMeasurement(
+                date = clock.today(),
+                weightKg = weightKg,
+                bodyFatPercent = computedBodyFat,
+                waistCm = waistCm,
+                chestCm = chestCm,
+                armCm = armCm,
+                thighCm = thighCm,
+                notes = notes
+            )
+            _state.update {
+                it.copy(
+                    lastNavyBodyFat = navyResult,
+                    statusMessage = "Körperwerte gespeichert."
+                )
+            }
+            refreshProfileBody()
+        } catch (e: Exception) {
+            _state.update {
+                it.copy(
+                    lastNavyBodyFat = navyResult,
+                    errorMessage = e.message ?: "Messwerte konnten nicht gespeichert werden."
+                )
+            }
+        }
+    }
+
+    suspend fun logSleep(date: LocalDate, durationMinutes: Int) {
+        try {
+            bodyAndSleepRepository.logSleep(date, durationMinutes)
+            refreshProfileBody()
+            refreshDashboard()
+            _state.update { it.copy(statusMessage = "Schlafeintrag gespeichert.") }
+        } catch (e: Exception) {
+            _state.update { it.copy(errorMessage = e.message ?: "Schlaf konnte nicht gespeichert werden.") }
+        }
+    }
+
+    suspend fun selectPhotoPose(pose: PhotoPose) {
+        _state.update { it.copy(selectedPhotoPose = pose) }
+        refreshProfileBody()
+    }
+
+    suspend fun saveProgressPhoto(
+        pose: PhotoPose,
+        bytes: ByteArray,
+        weightKg: Double? = null,
+        notes: String? = null
+    ) {
+        try {
+            progressPhotoRepository.savePhoto(
+                pose = pose,
+                takenAt = clock.today(),
+                bytes = bytes,
+                weightKg = weightKg,
+                notes = notes
+            )
+            refreshProfileBody()
+            _state.update { it.copy(statusMessage = "Fortschrittsfoto sicher im privaten Tresor gespeichert.") }
+        } catch (e: Exception) {
+            _state.update { it.copy(errorMessage = e.message ?: "Foto konnte nicht gespeichert werden.") }
+        }
+    }
+
+    suspend fun deleteProgressPhoto(entry: ProgressPhotoEntity) {
+        progressPhotoRepository.deletePhoto(entry)
+        refreshProfileBody()
+        _state.update { it.copy(statusMessage = "Foto gelöscht.") }
+    }
+
+    suspend fun loadComparisonPair(beforeEntry: ProgressPhotoEntity, afterEntry: ProgressPhotoEntity) {
+        val beforeBytes = runCatching { progressPhotoRepository.readPhotoBytes(beforeEntry) }.getOrNull()
+        val afterBytes = runCatching { progressPhotoRepository.readPhotoBytes(afterEntry) }.getOrNull()
+        _state.update {
+            it.copy(
+                compareBeforePhotoBytes = beforeBytes,
+                compareAfterPhotoBytes = afterBytes,
+                compareBeforeLabel = beforeEntry.dateIso,
+                compareAfterLabel = afterEntry.dateIso
+            )
+        }
+    }
+
+    suspend fun exportEncryptedBackup(passphrase: String): ByteArray? = try {
+        backupManager.exportEncryptedBackup(passphrase)
+    } catch (e: Exception) {
+        _state.update { it.copy(errorMessage = e.message ?: "Backup-Erstellung fehlgeschlagen.") }
+        null
+    }
+
+    suspend fun restoreEncryptedBackup(passphrase: String, archiveBytes: ByteArray): RestoreResult {
+        val result = backupManager.restoreEncryptedBackup(passphrase, archiveBytes)
+        when (result) {
+            is RestoreResult.Success -> {
+                initialize()
+                _state.update {
+                    it.copy(
+                        statusMessage = "Backup erfolgreich wiederhergestellt (${result.manifest.fileCount} Dateien).",
+                        errorMessage = null
+                    )
+                }
+            }
+
+            is RestoreResult.Failed -> {
+                _state.update { it.copy(errorMessage = result.reason) }
+            }
+        }
+        return result
+    }
+
+    suspend fun exportNutritionCsv(): String = CsvJsonExporter.exportNutritionCsv(db)
+
+    suspend fun exportWorkoutsCsv(): String = CsvJsonExporter.exportWorkoutsCsv(db)
+
+    suspend fun exportAllJson(): String = CsvJsonExporter.exportAllJson(db)
+
+    companion object {
+        fun parseLockMode(raw: String?): AppLockMode =
+            raw?.let { name -> AppLockMode.entries.firstOrNull { it.name == name } }
+                ?: AppLockMode.OFF
+
+        fun lockModeLabel(mode: AppLockMode): String = when (mode) {
+            AppLockMode.OFF -> "Aus"
+            AppLockMode.BODY_ONLY -> "Nur Körper & Fotos"
+            AppLockMode.FULL_APP -> "Ganze App"
+        }
+
+        fun workoutTypeLabel(type: WorkoutType): String = when (type) {
+            WorkoutType.STRENGTH -> "Krafttraining"
+            WorkoutType.BODYWEIGHT -> "Eigengewicht"
+            WorkoutType.ENDURANCE_MANUAL -> "Ausdauer"
+            WorkoutType.MOBILITY -> "Mobilität"
+            WorkoutType.CUSTOM -> "Benutzerdefiniert"
+        }
+
+        fun poseLabel(pose: PhotoPose): String = when (pose) {
+            PhotoPose.FRONT -> "Front"
+            PhotoPose.SIDE -> "Seite"
+            PhotoPose.BACK -> "Rücken"
+            PhotoPose.CUSTOM -> "Sonstige"
+        }
+    }
+}

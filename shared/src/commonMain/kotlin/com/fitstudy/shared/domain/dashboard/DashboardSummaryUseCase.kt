@@ -1,0 +1,172 @@
+package com.fitstudy.shared.domain.dashboard
+
+import com.fitstudy.shared.core.AppClock
+import com.fitstudy.shared.core.SystemAppClock
+import com.fitstudy.shared.db.FitStudyDatabase
+import com.fitstudy.shared.domain.body.BodyAndSleepRepository
+import com.fitstudy.shared.domain.body.SleepDebtCalculator
+import com.fitstudy.shared.domain.body.SleepDebtSummary
+import com.fitstudy.shared.domain.nutrition.MacroTotals
+import com.fitstudy.shared.domain.nutrition.NutritionRepository
+import com.fitstudy.shared.domain.nutrition.WaterTracker
+import com.fitstudy.shared.domain.profile.CalorieMacroCalculator
+import com.fitstudy.shared.domain.profile.DailyNutritionTargets
+import com.fitstudy.shared.domain.profile.UserProfileRepository
+import com.fitstudy.shared.domain.study.ExamCountdownStatus
+import com.fitstudy.shared.domain.study.StudyRepository
+import com.fitstudy.shared.domain.training.WorkoutRepository
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.daysUntil
+import kotlin.math.roundToInt
+
+/**
+ * Aggregated "Heute" dashboard snapshot across nutrition, hydration, training, sleep, and study.
+ */
+data class DashboardSummary(
+    val date: LocalDate,
+    val targets: DailyNutritionTargets?,
+    val consumedMacros: MacroTotals,
+    val waterMl: Int,
+    val workoutsTodayCount: Int,
+    val studyMinutesToday: Int,
+    val sleepSummary: SleepDebtSummary,
+    val nextExam: ExamCountdownStatus?,
+    val workoutStreak: StreakStatus,
+    val studyStreak: StreakStatus
+)
+
+/**
+ * Aggregated multi-day overview supporting weekly (7-day) and monthly (30-day) summaries.
+ */
+data class PeriodOverview(
+    val startDate: LocalDate,
+    val endDate: LocalDate,
+    val totalWorkouts: Int,
+    val totalStudyMinutes: Int,
+    val avgDailyKcal: Int,
+    val avgDailyWaterMl: Int,
+    val avgSleepHours: Double
+)
+
+/**
+ * Composes domain repositories and indexed DAO range queries into dashboard and period views.
+ */
+class DashboardSummaryUseCase(
+    private val db: FitStudyDatabase,
+    private val clock: AppClock = SystemAppClock(),
+    private val userProfileRepository: UserProfileRepository = UserProfileRepository(db, clock),
+    private val nutritionRepository: NutritionRepository = NutritionRepository(db, clock),
+    private val waterTracker: WaterTracker = WaterTracker(db, clock),
+    private val workoutRepository: WorkoutRepository = WorkoutRepository(db, clock),
+    private val bodyAndSleepRepository: BodyAndSleepRepository = BodyAndSleepRepository(db, clock),
+    private val studyRepository: StudyRepository = StudyRepository(db, clock),
+    private val defaultTrainingWeeklyTarget: Int = DEFAULT_TRAINING_WEEKLY_TARGET,
+    private val studyWeeklyTargetDays: Int = DEFAULT_STUDY_WEEKLY_TARGET
+) {
+
+    init {
+        require(defaultTrainingWeeklyTarget in 1..DAYS_PER_WEEK) {
+            "defaultTrainingWeeklyTarget must be in 1..$DAYS_PER_WEEK, got $defaultTrainingWeeklyTarget"
+        }
+        require(studyWeeklyTargetDays in 1..DAYS_PER_WEEK) {
+            "studyWeeklyTargetDays must be in 1..$DAYS_PER_WEEK, got $studyWeeklyTargetDays"
+        }
+    }
+
+    suspend fun loadToday(today: LocalDate = clock.today()): DashboardSummary {
+        val profile = userProfileRepository.loadProfile()
+        val targets = profile?.let { CalorieMacroCalculator.calculateTargets(it, today) }
+        val consumedMacros = nutritionRepository.dailyTotals(today)
+        val waterMl = waterTracker.dailyWaterMl(today)
+        val workoutsTodayCount = workoutRepository.sessionsForDate(today).size
+        val studyMinutesToday = studyRepository.totalStudyMinutesOnDate(today)
+
+        val sleepTargetHours = profile?.sleepTargetHours ?: DEFAULT_SLEEP_TARGET_HOURS
+        val sleepSummary = SleepDebtCalculator.calculateDebt(
+            entries = bodyAndSleepRepository.recentSleep(),
+            targetHoursPerNight = sleepTargetHours
+        )
+        val nextExam = studyRepository.listUpcomingExams(today).firstOrNull()
+
+        val todayIso = today.toString()
+        val workoutDates = db.workoutDao()
+            .distinctDatesUpTo(todayIso)
+            .mapTo(HashSet()) { LocalDate.parse(it) }
+        val workoutTarget = (profile?.weeklyTrainingTarget ?: defaultTrainingWeeklyTarget)
+            .coerceIn(1, DAYS_PER_WEEK)
+        val workoutStreak = StreakEngine.evaluateWeeklyStreak(
+            activityDates = workoutDates,
+            weeklyTargetDays = workoutTarget,
+            today = today
+        )
+
+        val studyDates = db.studySessionDao()
+            .distinctActivityDatesUpTo(todayIso)
+            .mapTo(HashSet()) { LocalDate.parse(it) }
+        val studyStreak = StreakEngine.evaluateWeeklyStreak(
+            activityDates = studyDates,
+            weeklyTargetDays = studyWeeklyTargetDays,
+            today = today
+        )
+
+        return DashboardSummary(
+            date = today,
+            targets = targets,
+            consumedMacros = consumedMacros,
+            waterMl = waterMl,
+            workoutsTodayCount = workoutsTodayCount,
+            studyMinutesToday = studyMinutesToday,
+            sleepSummary = sleepSummary,
+            nextExam = nextExam,
+            workoutStreak = workoutStreak,
+            studyStreak = studyStreak
+        )
+    }
+
+    suspend fun loadPeriodOverview(startDate: LocalDate, endDate: LocalDate): PeriodOverview {
+        require(endDate >= startDate) {
+            "endDate ($endDate) must not be before startDate ($startDate)"
+        }
+
+        val startIso = startDate.toString()
+        val endIso = endDate.toString()
+        val dayCount = startDate.daysUntil(endDate) + 1
+
+        val totalWorkouts = db.workoutDao().countBetween(startIso, endIso)
+        val totalStudyMinutes = db.studySessionDao().totalMinutesBetween(startIso, endIso)
+        val totalKcal = db.mealLogDao().totalKcalBetween(startIso, endIso)
+        val totalWaterMl = db.waterDao().totalBetween(startIso, endIso)
+
+        val sleepEntries = db.sleepDao()
+            .entriesBetween(startIso, endIso)
+            .filter { it.durationMinutes >= 0 }
+        val dailySleepMinutes = sleepEntries
+            .groupBy { it.dateIso }
+            .values
+            .map { entriesOnDay -> entriesOnDay.sumOf { it.durationMinutes } }
+
+        val avgSleepHours = if (dailySleepMinutes.isEmpty()) {
+            0.0
+        } else {
+            dailySleepMinutes.sumOf { it / MINUTES_PER_HOUR } / dailySleepMinutes.size
+        }
+
+        return PeriodOverview(
+            startDate = startDate,
+            endDate = endDate,
+            totalWorkouts = totalWorkouts,
+            totalStudyMinutes = totalStudyMinutes,
+            avgDailyKcal = (totalKcal.toDouble() / dayCount).roundToInt(),
+            avgDailyWaterMl = (totalWaterMl.toDouble() / dayCount).roundToInt(),
+            avgSleepHours = avgSleepHours
+        )
+    }
+
+    private companion object {
+        const val DAYS_PER_WEEK = 7
+        const val DEFAULT_TRAINING_WEEKLY_TARGET = 3
+        const val DEFAULT_STUDY_WEEKLY_TARGET = 5
+        const val DEFAULT_SLEEP_TARGET_HOURS = 8.0
+        const val MINUTES_PER_HOUR = 60.0
+    }
+}

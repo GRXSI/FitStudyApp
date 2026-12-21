@@ -528,6 +528,9 @@ interface MealLogDao {
     @Query("SELECT * FROM meal_logs WHERE dateIso = :dateIso ORDER BY loggedAtEpochMillis ASC")
     suspend fun entriesForDate(dateIso: String): List<MealLogEntity>
 
+    @Query("SELECT COALESCE(SUM(kcal), 0) FROM meal_logs WHERE dateIso BETWEEN :startDateIso AND :endDateIso")
+    suspend fun totalKcalBetween(startDateIso: String, endDateIso: String): Int
+
     @Insert
     suspend fun insert(entry: MealLogEntity): Long
 
@@ -554,6 +557,9 @@ interface RecipeDao {
 interface WaterDao {
     @Query("SELECT COALESCE(SUM(amountMl), 0) FROM water_logs WHERE dateIso = :dateIso")
     suspend fun totalForDate(dateIso: String): Int
+
+    @Query("SELECT COALESCE(SUM(amountMl), 0) FROM water_logs WHERE dateIso BETWEEN :startDateIso AND :endDateIso")
+    suspend fun totalBetween(startDateIso: String, endDateIso: String): Int
 
     @Query("SELECT * FROM water_logs WHERE dateIso = :dateIso ORDER BY loggedAtEpochMillis ASC")
     suspend fun entriesForDate(dateIso: String): List<WaterLogEntity>
@@ -621,6 +627,12 @@ interface WorkoutDao {
 
     @Query("SELECT * FROM workout_sessions WHERE dateIso = :dateIso ORDER BY startedAtEpochMillis DESC")
     suspend fun sessionsForDate(dateIso: String): List<WorkoutSessionEntity>
+
+    @Query("SELECT COUNT(*) FROM workout_sessions WHERE dateIso BETWEEN :startDateIso AND :endDateIso")
+    suspend fun countBetween(startDateIso: String, endDateIso: String): Int
+
+    @Query("SELECT DISTINCT dateIso FROM workout_sessions WHERE dateIso <= :maxDateIso")
+    suspend fun distinctDatesUpTo(maxDateIso: String): List<String>
 
     @Query("SELECT * FROM workout_sets WHERE sessionId = :sessionId ORDER BY setOrder ASC")
     suspend fun setsForSession(sessionId: Long): List<WorkoutSetEntity>
@@ -703,6 +715,9 @@ interface ProgressPhotoDao {
 interface SleepDao {
     @Query("SELECT * FROM sleep_entries WHERE dateIso = :dateIso")
     suspend fun entriesForDate(dateIso: String): List<SleepEntryEntity>
+
+    @Query("SELECT * FROM sleep_entries WHERE dateIso BETWEEN :startDateIso AND :endDateIso ORDER BY dateIso ASC, id ASC")
+    suspend fun entriesBetween(startDateIso: String, endDateIso: String): List<SleepEntryEntity>
 
     @Query("SELECT * FROM sleep_entries ORDER BY dateIso DESC, id DESC LIMIT :limit")
     suspend fun recent(limit: Int): List<SleepEntryEntity>
@@ -809,6 +824,12 @@ interface StudySessionDao {
 
     @Query("SELECT COALESCE(SUM(focusMinutes), 0) FROM study_sessions WHERE dateIso = :dateIso AND completed = 1")
     suspend fun totalMinutesForDate(dateIso: String): Int
+
+    @Query("SELECT COALESCE(SUM(focusMinutes), 0) FROM study_sessions WHERE dateIso BETWEEN :startDateIso AND :endDateIso AND completed = 1")
+    suspend fun totalMinutesBetween(startDateIso: String, endDateIso: String): Int
+
+    @Query("SELECT DISTINCT dateIso FROM study_sessions WHERE dateIso <= :maxDateIso AND completed = 1 AND focusMinutes > 0")
+    suspend fun distinctActivityDatesUpTo(maxDateIso: String): List<String>
 
     @Query("SELECT COALESCE(SUM(focusMinutes), 0) FROM study_sessions WHERE completed = 1")
     suspend fun totalMinutesAll(): Int

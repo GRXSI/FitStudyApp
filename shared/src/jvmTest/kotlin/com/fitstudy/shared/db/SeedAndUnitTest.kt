@@ -95,4 +95,82 @@ class SeedAndUnitTest {
             db.close()
         }
     }
+
+    @Test
+    fun upsertFoodAndExercise_preservesIdAndRespectsRestrictForeignKeys() = runTest {
+        val db = buildFitStudyDatabase(Room.inMemoryDatabaseBuilder<FitStudyDatabase>())
+        try {
+            SeedDataLoader.seedIfEmpty(db)
+
+            val hafer = requireNotNull(db.foodDao().getByCanonicalId("de.grain.haferflocken"))
+            val recipeId = db.recipeDao().insertRecipe(
+                RecipeEntity(name = "Porridge", servings = 1, createdAtEpochMillis = 1000L)
+            )
+            db.recipeDao().insertIngredients(
+                listOf(
+                    RecipeIngredientEntity(
+                        recipeId = recipeId,
+                        foodItemId = hafer.id,
+                        amount = 80.0,
+                        unit = "GRAM",
+                        gramsResolved = 80.0
+                    )
+                )
+            )
+
+            // PK-based upsert on a referenced row must update in place without FK error or ID change
+            db.foodDao().upsert(hafer.copy(kcalPer100g = 375, barcode = "4001234567890"))
+            val afterPkUpsert = requireNotNull(db.foodDao().getByCanonicalId("de.grain.haferflocken"))
+            assertEquals(hafer.id, afterPkUpsert.id)
+            assertEquals(375, afterPkUpsert.kcalPer100g)
+            assertEquals("4001234567890", afterPkUpsert.barcode)
+            assertEquals(hafer.id, db.recipeDao().ingredientsForRecipe(recipeId).single().foodItemId)
+
+            // canonicalId-based upsert with id = 0 must preserve existing row ID and update in place
+            val canonicalIdResult = db.foodDao().upsertByCanonicalId(
+                afterPkUpsert.copy(id = 0, name = "Haferflocken (Bio)", kcalPer100g = 378)
+            )
+            assertEquals(hafer.id, canonicalIdResult)
+            assertEquals(378, db.foodDao().getById(hafer.id)?.kcalPer100g)
+            assertTrue(db.searchDao().search("Bio").any { it.entityType == "FOOD" && it.entityId == hafer.id })
+
+            // barcode-based upsert with id = 0 must preserve existing row ID and update in place
+            val barcodeIdResult = db.foodDao().upsertByBarcode(
+                afterPkUpsert.copy(id = 0, name = "Haferflocken (Bio)", barcode = "4001234567890", kcalPer100g = 380)
+            )
+            assertEquals(hafer.id, barcodeIdResult)
+            assertEquals(380, db.foodDao().getById(hafer.id)?.kcalPer100g)
+
+            // Exercise referenced by WorkoutSetEntity (ON DELETE RESTRICT)
+            val exercise = db.exerciseDao().getAll().first()
+            val sessionId = db.workoutDao().insertSession(
+                WorkoutSessionEntity(
+                    dateIso = "2026-12-21",
+                    title = "Push/Pull",
+                    startedAtEpochMillis = 1000L
+                )
+            )
+            db.workoutDao().insertSet(
+                WorkoutSetEntity(
+                    sessionId = sessionId,
+                    exerciseId = exercise.id,
+                    setOrder = 1,
+                    weightKg = 60.0,
+                    reps = 8
+                )
+            )
+
+            db.exerciseDao().upsert(exercise.copy(instructions = "Aktualisierte Ausführung"))
+            assertEquals("Aktualisierte Ausführung", db.exerciseDao().getById(exercise.id)?.instructions)
+
+            val exUpsertId = db.exerciseDao().upsertByCanonicalId(
+                exercise.copy(id = 0, instructions = "Nochmals aktualisiert")
+            )
+            assertEquals(exercise.id, exUpsertId)
+            assertEquals("Nochmals aktualisiert", db.exerciseDao().getById(exercise.id)?.instructions)
+            assertEquals(exercise.id, db.workoutDao().setsForSession(sessionId).single().exerciseId)
+        } finally {
+            db.close()
+        }
+    }
 }

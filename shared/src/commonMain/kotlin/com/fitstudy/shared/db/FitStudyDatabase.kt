@@ -13,7 +13,9 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.RoomDatabaseConstructor
+import androidx.room.Transaction
 import androidx.room.Update
+import androidx.room.Upsert
 import androidx.room.useReaderConnection
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
@@ -443,10 +445,42 @@ interface FoodItemDao {
     suspend fun getAll(): List<FoodItemEntity>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(item: FoodItemEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(items: List<FoodItemEntity>): List<Long>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Update
+    suspend fun update(item: FoodItemEntity): Int
+
+    @Upsert
     suspend fun upsert(item: FoodItemEntity): Long
+
+    @Transaction
+    suspend fun upsertByCanonicalId(item: FoodItemEntity): Long {
+        val canonicalId = item.canonicalId ?: return insert(item)
+        val existing = getByCanonicalId(canonicalId)
+        return if (existing != null) {
+            update(item.copy(id = existing.id))
+            existing.id
+        } else {
+            val insertedId = insert(item)
+            if (insertedId != -1L) insertedId else getByCanonicalId(canonicalId)?.id ?: -1L
+        }
+    }
+
+    @Transaction
+    suspend fun upsertByBarcode(item: FoodItemEntity): Long {
+        val barcode = item.barcode ?: return insert(item)
+        val existing = getByBarcode(barcode)
+        return if (existing != null) {
+            update(item.copy(id = existing.id))
+            existing.id
+        } else {
+            val insertedId = insert(item)
+            if (insertedId != -1L) insertedId else getByBarcode(barcode)?.id ?: -1L
+        }
+    }
 }
 
 @Dao
@@ -499,6 +533,9 @@ interface ExerciseDao {
     @Query("SELECT * FROM exercises WHERE id = :id")
     suspend fun getById(id: Long): ExerciseEntity?
 
+    @Query("SELECT * FROM exercises WHERE canonicalId = :canonicalId")
+    suspend fun getByCanonicalId(canonicalId: String): ExerciseEntity?
+
     @Query("SELECT * FROM exercises WHERE category = :category ORDER BY name ASC")
     suspend fun getByCategory(category: String): List<ExerciseEntity>
 
@@ -506,10 +543,29 @@ interface ExerciseDao {
     suspend fun getAll(): List<ExerciseEntity>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(exercise: ExerciseEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(exercises: List<ExerciseEntity>): List<Long>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Update
+    suspend fun update(exercise: ExerciseEntity): Int
+
+    @Upsert
     suspend fun upsert(exercise: ExerciseEntity): Long
+
+    @Transaction
+    suspend fun upsertByCanonicalId(exercise: ExerciseEntity): Long {
+        val canonicalId = exercise.canonicalId ?: return insert(exercise)
+        val existing = getByCanonicalId(canonicalId)
+        return if (existing != null) {
+            update(exercise.copy(id = existing.id))
+            existing.id
+        } else {
+            val insertedId = insert(exercise)
+            if (insertedId != -1L) insertedId else getByCanonicalId(canonicalId)?.id ?: -1L
+        }
+    }
 }
 
 @Dao

@@ -30,5 +30,8 @@ class WorkoutPomodoroForegroundServiceTest {
         assertEquals("Satzpause", WorkoutPomodoroForegroundService.defaultLabelFor(TimerKind.WORKOUT_REST))
         assertEquals("Fokusphase", WorkoutPomodoroForegroundService.defaultLabelFor(TimerKind.STUDY_POMODORO_FOCUS))
         assertEquals("Pomodoro-Fokus", WorkoutPomodoroForegroundService.titlePrefixFor(TimerKind.STUDY_POMODORO_FOCUS))
+        assertEquals(5003, WorkoutPomodoroForegroundService.WORKOUT_LIVE_NOTIFICATION_ID)
+        assertEquals("com.fitstudy.app.action.WORKOUT_LIVE_START", WorkoutPomodoroForegroundService.ACTION_START_WORKOUT_LIVE)
+        assertEquals("com.fitstudy.app.action.WORKOUT_LIVE_STOP", WorkoutPomodoroForegroundService.ACTION_STOP_WORKOUT_LIVE)
     }
 }

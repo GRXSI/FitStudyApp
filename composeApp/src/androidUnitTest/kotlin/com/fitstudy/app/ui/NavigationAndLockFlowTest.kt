@@ -2,9 +2,14 @@ package com.fitstudy.app.ui
 
 import androidx.room.Room
 import com.fitstudy.shared.core.AppClock
+import com.fitstudy.shared.core.CanonicalUnit
 import com.fitstudy.shared.db.FitStudyDatabase
 import com.fitstudy.shared.db.buildFitStudyDatabase
+import com.fitstudy.shared.domain.body.BodyAndSleepRepository
 import com.fitstudy.shared.domain.body.PhotoPose
+import com.fitstudy.shared.domain.dashboard.CoachPriority
+import com.fitstudy.shared.domain.dashboard.CoachQuickAction
+import com.fitstudy.shared.domain.nutrition.OpenFoodFactsClient
 import com.fitstudy.shared.domain.nutrition.ParsedNutritionPer100
 import com.fitstudy.shared.domain.profile.ActivityLevel
 import com.fitstudy.shared.domain.profile.GoalType
@@ -12,6 +17,8 @@ import com.fitstudy.shared.domain.profile.Sex
 import com.fitstudy.shared.domain.profile.UserProfile
 import com.fitstudy.shared.domain.security.AppLockMode
 import com.fitstudy.shared.domain.security.AppTab
+import com.fitstudy.shared.domain.training.PoseExercise
+import com.fitstudy.shared.domain.training.WorkoutType
 import com.fitstudy.shared.ports.AiVisionPort
 import com.fitstudy.shared.ports.BackupCryptoPort
 import com.fitstudy.shared.ports.BiometricPort
@@ -39,10 +46,13 @@ class NavigationAndLockFlowTest {
 
     private class FakeClock(
         private val currentDate: LocalDate = LocalDate(2026, 12, 21),
-        private val epochMillis: Long = 1_797_844_374_000L
+        private var epochMillis: Long = 1_797_844_374_000L
     ) : AppClock {
         override fun nowEpochMillis(): Long = epochMillis
         override fun today(): LocalDate = currentDate
+        fun advanceSeconds(seconds: Long) {
+            epochMillis += seconds * 1_000L
+        }
     }
 
     private class FakeBiometricPort(
@@ -508,6 +518,232 @@ class NavigationAndLockFlowTest {
                 stateHolder.state.value.sleepDebtSummary?.avgHoursLast7Days
             )
             assertEquals(8.0, stateHolder.state.value.sleepDebtSummary?.avgHoursLast7Days ?: 0.0, 0.01)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun appState_v11_liveWorkoutLifecycleTracksElapsedBurnedEatenAndNetCalories() = runTest {
+        val db = createInMemoryDb()
+        try {
+            val clock = FakeClock(currentDate = LocalDate(2026, 12, 21), epochMillis = 1_797_844_000_000L)
+            val stateHolder = FitStudyRootStateHolder(
+                db = db,
+                clock = clock,
+                biometricPort = FakeBiometricPort(available = true),
+                fileStoragePort = InMemoryFileStorage(),
+                aiVisionPort = NoOpVisionPort,
+                timerServicePort = NoOpTimerServicePort,
+                backupCryptoPort = PassThroughCryptoPort
+            )
+            stateHolder.initialize()
+            assertTrue(stateHolder.submitOnboarding(sampleUserProfile(LocalDate(2004, 5, 10)).copy(weightKg = 80.0)).accepted)
+
+            // Log 600 kcal eaten today
+            stateHolder.logManualFoodAndMeal("Mensa Pasta", 200, 10.0, 30.0, 4.0, 300.0, "MITTAG")
+            assertEquals(600, stateHolder.state.value.dailyMacros.kcal)
+
+            // Start live workout, advance 15m, pause 10m (must NOT accrue), resume, advance 15m -> 30m active
+            stateHolder.startLiveWorkout(WorkoutType.STRENGTH, "Push-Day Live")
+            assertNotNull(stateHolder.state.value.activeWorkout)
+            clock.advanceSeconds(900L)
+            stateHolder.pauseLiveWorkout()
+            assertEquals(900L, stateHolder.state.value.activeWorkoutElapsedSeconds)
+
+            clock.advanceSeconds(600L)
+            stateHolder.refreshActiveWorkoutTick()
+            assertEquals(900L, stateHolder.state.value.activeWorkoutElapsedSeconds)
+
+            stateHolder.resumeLiveWorkout()
+            stateHolder.applyPoseRepsToDraftSet(PoseExercise.SQUAT, 15)
+            assertEquals(1, stateHolder.state.value.draftSets.size)
+            assertEquals(15, stateHolder.state.value.draftSets.first().reps)
+
+            clock.advanceSeconds(900L)
+            stateHolder.refreshActiveWorkoutTick()
+            assertEquals(1800L, stateHolder.state.value.activeWorkoutElapsedSeconds)
+            val liveBurn = stateHolder.state.value.activeWorkoutBurnedKcal
+            assertTrue(liveBurn > 150, "Expected >150 kcal live burn for 30m strength at 80kg, got $liveBurn")
+
+            stateHolder.finishLiveWorkout(titleOverride = null, distanceKm = null, notes = "Starkes Training")
+            assertNull(stateHolder.state.value.activeWorkout)
+            assertTrue(stateHolder.state.value.draftSets.isEmpty())
+            assertEquals(1, stateHolder.state.value.sessionsToday.size)
+            val saved = stateHolder.state.value.sessionsToday.first()
+            assertEquals(30, saved.durationMinutes)
+            assertEquals(liveBurn, saved.burnedKcal)
+
+            val summary = assertNotNull(stateHolder.state.value.dashboardSummary)
+            assertEquals(liveBurn, summary.burnedKcalToday)
+            assertEquals(600 - liveBurn, summary.netKcalToday)
+            assertEquals(liveBurn, summary.dailyBarsLast7Days.last().burnedKcal)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun appState_v11_sleepCorrectionOverwritesNightSleepPreservesPowernapAndSupportsDelete() = runTest {
+        val db = createInMemoryDb()
+        try {
+            val today = LocalDate(2026, 12, 21)
+            val stateHolder = FitStudyRootStateHolder(
+                db = db,
+                clock = FakeClock(currentDate = today),
+                biometricPort = FakeBiometricPort(available = true),
+                fileStoragePort = InMemoryFileStorage(),
+                aiVisionPort = NoOpVisionPort,
+                timerServicePort = NoOpTimerServicePort,
+                backupCryptoPort = PassThroughCryptoPort
+            )
+            stateHolder.initialize()
+            assertTrue(stateHolder.submitOnboarding(sampleUserProfile(LocalDate(2004, 5, 10))).accepted)
+
+            stateHolder.setNightSleep(today, 420) // 7.0h
+            stateHolder.setNightSleep(today, 480) // corrects to 8.0h (must NOT sum to 15h)
+            assertEquals(1, stateHolder.state.value.recentSleep.size)
+            assertEquals(480, stateHolder.state.value.recentSleep.first().durationMinutes)
+            assertEquals(8.0, stateHolder.state.value.sleepDebtSummary?.avgHoursLast7Days ?: 0.0, 0.01)
+
+            // Add explicit powernap -> night + nap = 8.5h
+            stateHolder.addPowernap(today, 30)
+            assertEquals(2, stateHolder.state.value.recentSleep.size)
+            assertEquals(8.5, stateHolder.state.value.sleepDebtSummary?.avgHoursLast7Days ?: 0.0, 0.01)
+
+            // Correct night sleep again -> nap stays intact (450 + 30 = 480 = 8.0h)
+            stateHolder.setNightSleep(today, 450)
+            assertEquals(2, stateHolder.state.value.recentSleep.size)
+            assertEquals(8.0, stateHolder.state.value.sleepDebtSummary?.avgHoursLast7Days ?: 0.0, 0.01)
+
+            // Delete nap -> only 7.5h night sleep remains
+            val napEntry = stateHolder.state.value.recentSleep.first { it.entryType == BodyAndSleepRepository.ENTRY_TYPE_NAP }
+            stateHolder.deleteSleepEntry(napEntry.id)
+            assertEquals(1, stateHolder.state.value.recentSleep.size)
+            assertEquals(7.5, stateHolder.state.value.sleepDebtSummary?.avgHoursLast7Days ?: 0.0, 0.01)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun appState_v11_onlineSearchCachesProductPantryMatchesRecipesAndBuildsShoppingList() = runTest {
+        val db = createInMemoryDb()
+        try {
+            val fakeSearchJson = """
+                {
+                  "products": [
+                    {
+                      "code": "5760466900010",
+                      "product_name_de": "Skyr Natur",
+                      "brands": "Arla",
+                      "nutriments": {
+                        "energy-kcal_100g": 62,
+                        "proteins_100g": 11.0,
+                        "carbohydrates_100g": 3.8,
+                        "fat_100g": 0.2
+                      }
+                    }
+                  ]
+                }
+            """.trimIndent()
+            val offClient = OpenFoodFactsClient(
+                db = db,
+                httpFetcher = { null },
+                searchFetcher = { _, _ -> fakeSearchJson }
+            )
+            val stateHolder = FitStudyRootStateHolder(
+                db = db,
+                clock = FakeClock(),
+                biometricPort = FakeBiometricPort(available = true),
+                fileStoragePort = InMemoryFileStorage(),
+                aiVisionPort = NoOpVisionPort,
+                timerServicePort = NoOpTimerServicePort,
+                backupCryptoPort = PassThroughCryptoPort,
+                openFoodFactsClient = offClient
+            )
+            stateHolder.initialize()
+            assertTrue(stateHolder.submitOnboarding(sampleUserProfile(LocalDate(2004, 5, 10))).accepted)
+
+            // Online search + cache on log
+            stateHolder.searchOnlineFoods("Skyr")
+            assertEquals(1, stateHolder.state.value.onlineFoodSearchResults.size)
+            val onlineItem = stateHolder.state.value.onlineFoodSearchResults.first()
+            assertEquals("Skyr Natur (Arla)", onlineItem.name)
+
+            stateHolder.logOnlineFoodMeal(onlineItem, 250.0, CanonicalUnit.GRAM, "FRÜHSTÜCK")
+            assertEquals(155, stateHolder.state.value.dailyMacros.kcal)
+            stateHolder.searchFoods("Arla")
+            assertTrue(stateHolder.state.value.foodSearchResults.any { it.barcode == "5760466900010" })
+
+            // Pantry matching + 1-tap shopping list + recipe serving log
+            stateHolder.refreshNutrition()
+            val hafer = assertNotNull(db.foodDao().getByCanonicalId("de.grain.haferflocken"))
+            stateHolder.upsertPantryItem(hafer, 500.0, CanonicalUnit.GRAM)
+            assertTrue(stateHolder.state.value.pantryItems.isNotEmpty())
+            assertTrue(stateHolder.state.value.recipePantryMatches.size >= 12)
+
+            val partialMatch = stateHolder.state.value.recipePantryMatches.first { it.missingIngredients.isNotEmpty() }
+            stateHolder.addMissingIngredientsToShoppingList(partialMatch)
+            assertTrue(stateHolder.state.value.shoppingItems.isNotEmpty())
+
+            val firstShopItem = stateHolder.state.value.shoppingItems.first()
+            stateHolder.toggleShoppingItem(firstShopItem.id)
+            assertTrue(stateHolder.state.value.shoppingItems.first { it.id == firstShopItem.id }.checked)
+            stateHolder.clearCheckedShoppingItems()
+            assertTrue(stateHolder.state.value.shoppingItems.none { it.id == firstShopItem.id })
+
+            val kcalBeforeRecipe = stateHolder.state.value.dailyMacros.kcal
+            stateHolder.logRecipeServing(partialMatch, 1.0, "MITTAG")
+            assertTrue(stateHolder.state.value.dailyMacros.kcal > kcalBeforeRecipe)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun appState_v11_smartCoachExecutesQuickActionsAndProfileEditEnforces16Plus() = runTest {
+        val db = createInMemoryDb()
+        try {
+            val today = LocalDate(2026, 12, 21)
+            val stateHolder = FitStudyRootStateHolder(
+                db = db,
+                clock = FakeClock(currentDate = today),
+                biometricPort = FakeBiometricPort(available = true),
+                fileStoragePort = InMemoryFileStorage(),
+                aiVisionPort = NoOpVisionPort,
+                timerServicePort = NoOpTimerServicePort,
+                backupCryptoPort = PassThroughCryptoPort
+            )
+            stateHolder.initialize()
+            val initialProfile = sampleUserProfile(LocalDate(2004, 5, 10)).copy(weightKg = 70.0, goal = GoalType.MAINTAIN)
+            assertTrue(stateHolder.submitOnboarding(initialProfile).accepted)
+            val initialKcalTarget = assertNotNull(stateHolder.state.value.dashboardSummary?.targets?.kcal)
+
+            // Upcoming exam in 3 days triggers EXAM_FOCUS coach advice
+            stateHolder.createExam("Algorithmen", LocalDate(2026, 12, 24), 20.0)
+            val advice = assertNotNull(stateHolder.state.value.dashboardSummary?.coachAdvice)
+            assertEquals(CoachPriority.EXAM_FOCUS, advice.priority)
+            assertEquals(CoachQuickAction.START_POMODORO, advice.quickAction)
+
+            // 1-tap Coach action switches to STUDY and starts Pomodoro timer
+            stateHolder.executeCoachAction(advice.quickAction)
+            assertEquals(AppTab.STUDY, stateHolder.state.value.selectedTab)
+            assertEquals(TimerKind.STUDY_POMODORO_FOCUS, stateHolder.state.value.activeTimer?.kind)
+
+            // Profile edit rejects underage (<16) and preserves existing profile
+            val underageEdit = stateHolder.updateProfile(initialProfile.copy(birthDate = LocalDate(2014, 1, 1)))
+            assertFalse(underageEdit.accepted)
+            assertEquals(LocalDate(2004, 5, 10), stateHolder.state.value.profile?.birthDate)
+
+            // Valid profile edit immediately recalculates daily targets
+            val gainEdit = stateHolder.updateProfile(initialProfile.copy(weightKg = 88.0, goal = GoalType.GAIN))
+            assertTrue(gainEdit.accepted)
+            val updatedKcalTarget = assertNotNull(stateHolder.state.value.dashboardSummary?.targets?.kcal)
+            assertTrue(
+                updatedKcalTarget > initialKcalTarget,
+                "Expected updated kcal target ($updatedKcalTarget) > initial ($initialKcalTarget)"
+            )
         } finally {
             db.close()
         }

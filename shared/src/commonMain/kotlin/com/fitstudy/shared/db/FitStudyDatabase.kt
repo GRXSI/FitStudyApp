@@ -847,6 +847,297 @@ interface ActiveTimerDao {
     suspend fun deleteById(id: String)
 }
 
+data class DatabaseSnapshot(
+    val userProfiles: List<UserProfileEntity>,
+    val foodItems: List<FoodItemEntity>,
+    val mealLogs: List<MealLogEntity>,
+    val recipes: List<RecipeEntity>,
+    val recipeIngredients: List<RecipeIngredientEntity>,
+    val waterLogs: List<WaterLogEntity>,
+    val exercises: List<ExerciseEntity>,
+    val workoutSessions: List<WorkoutSessionEntity>,
+    val workoutSets: List<WorkoutSetEntity>,
+    val recoveryChecks: List<RecoveryCheckEntity>,
+    val bodyMeasurements: List<BodyMeasurementEntity>,
+    val progressPhotos: List<ProgressPhotoEntity>,
+    val sleepEntries: List<SleepEntryEntity>,
+    val studyFolders: List<StudyFolderEntity>,
+    val studyNotes: List<StudyNoteEntity>,
+    val studyTags: List<StudyTagEntity>,
+    val studyNoteTagCrossRefs: List<StudyNoteTagCrossRef>,
+    val studySessions: List<StudySessionEntity>,
+    val examCountdowns: List<ExamCountdownEntity>,
+    val activeTimers: List<ActiveTimerEntity>
+)
+
+@Dao
+interface BackupDao {
+    @Query("SELECT * FROM user_profile ORDER BY id ASC")
+    suspend fun getAllUserProfiles(): List<UserProfileEntity>
+
+    @Query("SELECT * FROM food_items ORDER BY id ASC")
+    suspend fun getAllFoodItems(): List<FoodItemEntity>
+
+    @Query("SELECT * FROM meal_logs ORDER BY dateIso ASC, loggedAtEpochMillis ASC, id ASC")
+    suspend fun getAllMealLogs(): List<MealLogEntity>
+
+    @Query("SELECT * FROM recipes ORDER BY id ASC")
+    suspend fun getAllRecipes(): List<RecipeEntity>
+
+    @Query("SELECT * FROM recipe_ingredients ORDER BY id ASC")
+    suspend fun getAllRecipeIngredients(): List<RecipeIngredientEntity>
+
+    @Query("SELECT * FROM water_logs ORDER BY id ASC")
+    suspend fun getAllWaterLogs(): List<WaterLogEntity>
+
+    @Query("SELECT * FROM exercises ORDER BY id ASC")
+    suspend fun getAllExercises(): List<ExerciseEntity>
+
+    @Query("SELECT * FROM workout_sessions ORDER BY dateIso ASC, startedAtEpochMillis ASC, id ASC")
+    suspend fun getAllWorkoutSessions(): List<WorkoutSessionEntity>
+
+    @Query("SELECT * FROM workout_sets ORDER BY sessionId ASC, setOrder ASC, id ASC")
+    suspend fun getAllWorkoutSets(): List<WorkoutSetEntity>
+
+    @Query("SELECT * FROM recovery_checks ORDER BY id ASC")
+    suspend fun getAllRecoveryChecks(): List<RecoveryCheckEntity>
+
+    @Query("SELECT * FROM body_measurements ORDER BY id ASC")
+    suspend fun getAllBodyMeasurements(): List<BodyMeasurementEntity>
+
+    @Query("SELECT * FROM progress_photos ORDER BY id ASC")
+    suspend fun getAllProgressPhotos(): List<ProgressPhotoEntity>
+
+    @Query("SELECT * FROM sleep_entries ORDER BY id ASC")
+    suspend fun getAllSleepEntries(): List<SleepEntryEntity>
+
+    @Query("SELECT * FROM study_folders ORDER BY id ASC")
+    suspend fun getAllStudyFolders(): List<StudyFolderEntity>
+
+    @Query("SELECT * FROM study_notes ORDER BY id ASC")
+    suspend fun getAllStudyNotes(): List<StudyNoteEntity>
+
+    @Query("SELECT * FROM study_tags ORDER BY id ASC")
+    suspend fun getAllStudyTags(): List<StudyTagEntity>
+
+    @Query("SELECT * FROM study_note_tags ORDER BY noteId ASC, tagId ASC")
+    suspend fun getAllStudyNoteTagCrossRefs(): List<StudyNoteTagCrossRef>
+
+    @Query("SELECT * FROM study_sessions ORDER BY id ASC")
+    suspend fun getAllStudySessions(): List<StudySessionEntity>
+
+    @Query("SELECT * FROM exam_countdowns ORDER BY id ASC")
+    suspend fun getAllExamCountdowns(): List<ExamCountdownEntity>
+
+    @Query("SELECT * FROM active_timers ORDER BY id ASC")
+    suspend fun getAllActiveTimers(): List<ActiveTimerEntity>
+
+    @Query("DELETE FROM recipe_ingredients")
+    suspend fun deleteAllRecipeIngredients()
+
+    @Query("DELETE FROM recipes")
+    suspend fun deleteAllRecipes()
+
+    @Query("DELETE FROM meal_logs")
+    suspend fun deleteAllMealLogs()
+
+    @Query("DELETE FROM food_items")
+    suspend fun deleteAllFoodItems()
+
+    @Query("DELETE FROM water_logs")
+    suspend fun deleteAllWaterLogs()
+
+    @Query("DELETE FROM workout_sets")
+    suspend fun deleteAllWorkoutSets()
+
+    @Query("DELETE FROM workout_sessions")
+    suspend fun deleteAllWorkoutSessions()
+
+    @Query("DELETE FROM exercises")
+    suspend fun deleteAllExercises()
+
+    @Query("DELETE FROM recovery_checks")
+    suspend fun deleteAllRecoveryChecks()
+
+    @Query("DELETE FROM body_measurements")
+    suspend fun deleteAllBodyMeasurements()
+
+    @Query("DELETE FROM progress_photos")
+    suspend fun deleteAllProgressPhotos()
+
+    @Query("DELETE FROM sleep_entries")
+    suspend fun deleteAllSleepEntries()
+
+    @Query("DELETE FROM study_note_tags")
+    suspend fun deleteAllStudyNoteTagCrossRefs()
+
+    @Query("DELETE FROM study_sessions")
+    suspend fun deleteAllStudySessions()
+
+    @Query("DELETE FROM exam_countdowns")
+    suspend fun deleteAllExamCountdowns()
+
+    @Query("DELETE FROM study_notes")
+    suspend fun deleteAllStudyNotes()
+
+    @Query("DELETE FROM study_tags")
+    suspend fun deleteAllStudyTags()
+
+    @Query("DELETE FROM study_folders")
+    suspend fun deleteAllStudyFolders()
+
+    @Query("DELETE FROM active_timers")
+    suspend fun deleteAllActiveTimers()
+
+    @Query("DELETE FROM user_profile")
+    suspend fun deleteAllUserProfiles()
+
+    @Insert
+    suspend fun insertUserProfiles(items: List<UserProfileEntity>)
+
+    @Insert
+    suspend fun insertFoodItems(items: List<FoodItemEntity>)
+
+    @Insert
+    suspend fun insertRecipes(items: List<RecipeEntity>)
+
+    @Insert
+    suspend fun insertRecipeIngredients(items: List<RecipeIngredientEntity>)
+
+    @Insert
+    suspend fun insertMealLogs(items: List<MealLogEntity>)
+
+    @Insert
+    suspend fun insertWaterLogs(items: List<WaterLogEntity>)
+
+    @Insert
+    suspend fun insertExercises(items: List<ExerciseEntity>)
+
+    @Insert
+    suspend fun insertWorkoutSessions(items: List<WorkoutSessionEntity>)
+
+    @Insert
+    suspend fun insertWorkoutSets(items: List<WorkoutSetEntity>)
+
+    @Insert
+    suspend fun insertRecoveryChecks(items: List<RecoveryCheckEntity>)
+
+    @Insert
+    suspend fun insertBodyMeasurements(items: List<BodyMeasurementEntity>)
+
+    @Insert
+    suspend fun insertProgressPhotos(items: List<ProgressPhotoEntity>)
+
+    @Insert
+    suspend fun insertSleepEntries(items: List<SleepEntryEntity>)
+
+    @Insert
+    suspend fun insertStudyFolders(items: List<StudyFolderEntity>)
+
+    @Insert
+    suspend fun insertStudyNotes(items: List<StudyNoteEntity>)
+
+    @Insert
+    suspend fun insertStudyTags(items: List<StudyTagEntity>)
+
+    @Insert
+    suspend fun insertStudyNoteTagCrossRefs(items: List<StudyNoteTagCrossRef>)
+
+    @Insert
+    suspend fun insertStudySessions(items: List<StudySessionEntity>)
+
+    @Insert
+    suspend fun insertExamCountdowns(items: List<ExamCountdownEntity>)
+
+    @Insert
+    suspend fun insertActiveTimers(items: List<ActiveTimerEntity>)
+
+    @Transaction
+    suspend fun captureSnapshot(): DatabaseSnapshot = DatabaseSnapshot(
+        userProfiles = getAllUserProfiles(),
+        foodItems = getAllFoodItems(),
+        mealLogs = getAllMealLogs(),
+        recipes = getAllRecipes(),
+        recipeIngredients = getAllRecipeIngredients(),
+        waterLogs = getAllWaterLogs(),
+        exercises = getAllExercises(),
+        workoutSessions = getAllWorkoutSessions(),
+        workoutSets = getAllWorkoutSets(),
+        recoveryChecks = getAllRecoveryChecks(),
+        bodyMeasurements = getAllBodyMeasurements(),
+        progressPhotos = getAllProgressPhotos(),
+        sleepEntries = getAllSleepEntries(),
+        studyFolders = getAllStudyFolders(),
+        studyNotes = getAllStudyNotes(),
+        studyTags = getAllStudyTags(),
+        studyNoteTagCrossRefs = getAllStudyNoteTagCrossRefs(),
+        studySessions = getAllStudySessions(),
+        examCountdowns = getAllExamCountdowns(),
+        activeTimers = getAllActiveTimers()
+    )
+
+    @Transaction
+    suspend fun clearAllTablesInFkOrder() {
+        // Delete child tables before parent tables to satisfy every ForeignKey.RESTRICT / CASCADE
+        deleteAllRecipeIngredients()
+        deleteAllMealLogs()
+        deleteAllRecipes()
+        deleteAllFoodItems()
+        deleteAllWaterLogs()
+
+        deleteAllWorkoutSets()
+        deleteAllWorkoutSessions()
+        deleteAllExercises()
+        deleteAllRecoveryChecks()
+
+        deleteAllBodyMeasurements()
+        deleteAllProgressPhotos()
+        deleteAllSleepEntries()
+
+        deleteAllStudyNoteTagCrossRefs()
+        deleteAllStudySessions()
+        deleteAllExamCountdowns()
+        deleteAllStudyNotes()
+        deleteAllStudyTags()
+        deleteAllStudyFolders()
+
+        deleteAllActiveTimers()
+        deleteAllUserProfiles()
+    }
+
+    @Transaction
+    suspend fun replaceAllSnapshot(snapshot: DatabaseSnapshot) {
+        clearAllTablesInFkOrder()
+
+        // Insert parent tables before child tables to satisfy every foreign key constraint
+        if (snapshot.userProfiles.isNotEmpty()) insertUserProfiles(snapshot.userProfiles)
+
+        if (snapshot.foodItems.isNotEmpty()) insertFoodItems(snapshot.foodItems)
+        if (snapshot.recipes.isNotEmpty()) insertRecipes(snapshot.recipes)
+        if (snapshot.recipeIngredients.isNotEmpty()) insertRecipeIngredients(snapshot.recipeIngredients)
+        if (snapshot.mealLogs.isNotEmpty()) insertMealLogs(snapshot.mealLogs)
+        if (snapshot.waterLogs.isNotEmpty()) insertWaterLogs(snapshot.waterLogs)
+
+        if (snapshot.exercises.isNotEmpty()) insertExercises(snapshot.exercises)
+        if (snapshot.workoutSessions.isNotEmpty()) insertWorkoutSessions(snapshot.workoutSessions)
+        if (snapshot.workoutSets.isNotEmpty()) insertWorkoutSets(snapshot.workoutSets)
+        if (snapshot.recoveryChecks.isNotEmpty()) insertRecoveryChecks(snapshot.recoveryChecks)
+
+        if (snapshot.bodyMeasurements.isNotEmpty()) insertBodyMeasurements(snapshot.bodyMeasurements)
+        if (snapshot.progressPhotos.isNotEmpty()) insertProgressPhotos(snapshot.progressPhotos)
+        if (snapshot.sleepEntries.isNotEmpty()) insertSleepEntries(snapshot.sleepEntries)
+
+        if (snapshot.studyFolders.isNotEmpty()) insertStudyFolders(snapshot.studyFolders)
+        if (snapshot.studyNotes.isNotEmpty()) insertStudyNotes(snapshot.studyNotes)
+        if (snapshot.studyTags.isNotEmpty()) insertStudyTags(snapshot.studyTags)
+        if (snapshot.studyNoteTagCrossRefs.isNotEmpty()) insertStudyNoteTagCrossRefs(snapshot.studyNoteTagCrossRefs)
+        if (snapshot.studySessions.isNotEmpty()) insertStudySessions(snapshot.studySessions)
+        if (snapshot.examCountdowns.isNotEmpty()) insertExamCountdowns(snapshot.examCountdowns)
+
+        if (snapshot.activeTimers.isNotEmpty()) insertActiveTimers(snapshot.activeTimers)
+    }
+}
+
 // --- Database ---
 
 @Database(
@@ -894,6 +1185,7 @@ abstract class FitStudyDatabase : RoomDatabase() {
     abstract fun studySessionDao(): StudySessionDao
     abstract fun examCountdownDao(): ExamCountdownDao
     abstract fun activeTimerDao(): ActiveTimerDao
+    abstract fun backupDao(): BackupDao
 
     fun searchDao(): SearchDao = SearchDao(this)
 

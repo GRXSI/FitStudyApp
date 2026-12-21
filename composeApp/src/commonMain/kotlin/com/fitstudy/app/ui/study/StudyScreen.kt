@@ -37,6 +37,7 @@ import com.fitstudy.app.ui.components.parseIntSafe
 import com.fitstudy.app.ui.components.parseLocalDateFlexible
 import com.fitstudy.shared.db.StudyNoteEntity
 import com.fitstudy.shared.domain.study.PomodoroConfig
+import com.fitstudy.shared.ports.TimerKind
 import kotlinx.datetime.LocalDate
 
 @Composable
@@ -60,6 +61,7 @@ fun StudyScreen(
     var searchInput by remember { mutableStateOf(uiState.studySearchQuery) }
     var newFolderName by remember { mutableStateOf("") }
     var sessionMinutes by remember { mutableStateOf("25") }
+    var sessionError by remember { mutableStateOf<String?>(null) }
     var isReadingSession by remember { mutableStateOf(false) }
 
     var showExamDialog by remember { mutableStateOf(false) }
@@ -96,8 +98,11 @@ fun StudyScreen(
                 }
                 val timer = uiState.activeTimer
                 if (timer != null) {
+                    val isPomodoroTimer = timer.kind == TimerKind.STUDY_POMODORO_FOCUS ||
+                        timer.kind == TimerKind.STUDY_POMODORO_BREAK
+                    val prefix = if (isPomodoroTimer) "" else "Aktiver Trainings-Timer: "
                     Text(
-                        text = "${timer.label}: ${formatCountdownMmSs(uiState.activeTimerRemainingSeconds)}",
+                        text = "$prefix${timer.label}: ${formatCountdownMmSs(uiState.activeTimerRemainingSeconds)}",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -107,7 +112,9 @@ fun StudyScreen(
                         } else {
                             Button(onClick = onResumeTimer) { Text("Weiter") }
                         }
-                        OutlinedButton(onClick = onAdvancePomodoroPhase) { Text("Nächste Phase") }
+                        if (isPomodoroTimer) {
+                            OutlinedButton(onClick = onAdvancePomodoroPhase) { Text("Nächste Phase") }
+                        }
                         TextButton(onClick = onCancelTimer) { Text("Stopp") }
                     }
                 } else {
@@ -144,18 +151,29 @@ fun StudyScreen(
                 ) {
                     OutlinedTextField(
                         value = sessionMinutes,
-                        onValueChange = { sessionMinutes = it },
+                        onValueChange = {
+                            sessionMinutes = it
+                            sessionError = null
+                        },
                         label = { Text("Dauer (Min.)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
                     Button(onClick = {
-                        val mins = parseIntSafe(sessionMinutes) ?: 25
-                        if (mins > 0) onLogStudySession(mins, isReadingSession, "")
+                        val mins = parseIntSafe(sessionMinutes)
+                        if (mins == null || mins <= 0) {
+                            sessionError = "Bitte eine gültige Dauer (> 0 Min.) eingeben."
+                        } else {
+                            sessionError = null
+                            onLogStudySession(mins, isReadingSession, "")
+                        }
                     }) {
                         Text("Eintragen")
                     }
+                }
+                sessionError?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -211,7 +229,7 @@ fun StudyScreen(
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Suchtreffer (${uiState.studySearchResults.size})", style = MaterialTheme.typography.labelLarge)
                     uiState.studySearchResults.take(8).forEach { hit ->
-                        Text("• [${hit.entityType}] ${hit.title}")
+                        Text("• [${searchEntityTypeLabelDe(hit.entityType)}] ${hit.title}")
                     }
                 }
             }
@@ -319,6 +337,15 @@ fun StudyScreen(
             }
         )
     }
+}
+
+private fun searchEntityTypeLabelDe(rawType: String): String = when (rawType) {
+    "STUDY_NOTE" -> "Notiz"
+    "STUDY_FOLDER" -> "Ordner"
+    "FOOD" -> "Lebensmittel"
+    "EXERCISE" -> "Übung"
+    "RECIPE" -> "Rezept"
+    else -> rawType
 }
 
 @Composable

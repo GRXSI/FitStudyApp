@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -27,6 +28,7 @@ import com.fitstudy.app.FitStudyApp
 import com.fitstudy.app.di.fitStudyAppModule
 import com.fitstudy.app.ui.FitStudyRootStateHolder
 import com.fitstudy.shared.domain.body.PhotoPose
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -61,13 +63,14 @@ class MainActivity : FragmentActivity() {
         pendingExportBytes = null
         if (uri == null || bytes == null) return@registerForActivityResult
         lifecycleScope.launch(Dispatchers.IO) {
-            runCatching {
-                contentResolver.openOutputStream(uri)?.use { stream ->
-                    stream.write(bytes)
-                } ?: error("Ziel-Datei konnte nicht geöffnet werden.")
-            }.onSuccess {
+            try {
+                val stream = contentResolver.openOutputStream(uri)
+                    ?: error("Ziel-Datei konnte nicht geöffnet werden.")
+                stream.use { it.write(bytes) }
                 stateHolder.reportStatus("Export erfolgreich gespeichert.")
-            }.onFailure { err ->
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Exception) {
                 stateHolder.reportError(err.message ?: "Export fehlgeschlagen.")
             }
         }
@@ -80,9 +83,13 @@ class MainActivity : FragmentActivity() {
         pendingRestorePassphrase = null
         if (uri == null || passphrase.isNullOrEmpty()) return@registerForActivityResult
         lifecycleScope.launch(Dispatchers.IO) {
-            val bytes = runCatching {
+            val bytes = try {
                 contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            }.getOrNull()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                null
+            }
             if (bytes == null || bytes.isEmpty()) {
                 stateHolder.reportError("Backup-Datei konnte nicht gelesen werden.")
                 return@launch
@@ -184,6 +191,7 @@ class MainActivity : FragmentActivity() {
                         modifier = Modifier
                             .fillMaxSize()
                             .background(Color.Black)
+                            .safeDrawingPadding()
                     ) {
                         CameraXGhostCapture(
                             previousPhotoBytes = ghostOverlayBytes,

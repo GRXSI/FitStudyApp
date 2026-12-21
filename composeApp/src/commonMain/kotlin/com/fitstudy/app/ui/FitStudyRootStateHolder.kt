@@ -64,6 +64,7 @@ import com.fitstudy.shared.ports.BiometricPort
 import com.fitstudy.shared.ports.FileStoragePort
 import com.fitstudy.shared.ports.TimerKind
 import com.fitstudy.shared.ports.TimerServicePort
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -255,6 +256,14 @@ class FitStudyRootStateHolder(
     }
 
     suspend fun setLockMode(mode: AppLockMode) {
+        if (mode != AppLockMode.OFF && !biometricPort.isBiometricAvailable()) {
+            _state.update {
+                it.copy(
+                    errorMessage = "Bitte richte zuerst eine Geräte-Sperre (PIN, Muster oder Biometrie) in den Android-Einstellungen ein."
+                )
+            }
+            return
+        }
         val currentProfile = _state.value.profile
         val updatedProfile = currentProfile?.copy(lockMode = mode.name)
         if (updatedProfile != null) {
@@ -269,6 +278,7 @@ class FitStudyRootStateHolder(
                 isSessionUnlocked = unlocked,
                 showLockGate = mustLockNow,
                 pendingLockedTab = if (mustLockNow) current.selectedTab else null,
+                errorMessage = null,
                 statusMessage = "App-Sperre geändert: ${lockModeLabel(mode)}"
             )
         }
@@ -446,6 +456,8 @@ class FitStudyRootStateHolder(
             refreshNutrition()
             refreshDashboard()
             _state.update { it.copy(statusMessage = "${food.name} hinzugefügt.") }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             _state.update { it.copy(errorMessage = e.message ?: "Mahlzeit konnte nicht gespeichert werden.") }
         }
@@ -540,6 +552,8 @@ class FitStudyRootStateHolder(
             nutritionRepository.saveRecipe(name, servings, ingredients)
             refreshNutrition()
             _state.update { it.copy(statusMessage = "Rezept '$name' gespeichert.") }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             _state.update { it.copy(errorMessage = e.message ?: "Rezept konnte nicht gespeichert werden.") }
         }
@@ -608,6 +622,8 @@ class FitStudyRootStateHolder(
         try {
             workoutRepository.toggleFavoriteExercise(exerciseId)
             refreshTraining()
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             _state.update { it.copy(errorMessage = e.message ?: "Favorit konnte nicht geändert werden.") }
         }
@@ -651,10 +667,28 @@ class FitStudyRootStateHolder(
         }
     }
 
-    fun removeDraftSet(index: Int) {
-        _state.update { current ->
-            if (index !in current.draftSets.indices) return@update current
-            current.copy(draftSets = current.draftSets.toMutableList().apply { removeAt(index) })
+    suspend fun removeDraftSet(index: Int) {
+        val current = _state.value
+        if (index !in current.draftSets.indices) return
+        val updatedDrafts = current.draftSets.toMutableList().apply { removeAt(index) }
+        val lastWorking = updatedDrafts.lastOrNull { !it.isWarmup }
+        val recomputedFeedback = if (lastWorking != null) {
+            val workingForExercise = updatedDrafts.filter { it.exerciseId == lastWorking.exerciseId && !it.isWarmup }
+            val history = workoutRepository.exerciseHistory(lastWorking.exerciseId)
+            ProgressionEngine.evaluateSession(
+                history = history,
+                current = ExerciseSessionRecord(
+                    sets = workingForExercise.map { SetEntry(reps = it.reps, weightKg = it.weightKg) }
+                )
+            )
+        } else {
+            null
+        }
+        _state.update {
+            it.copy(
+                draftSets = updatedDrafts,
+                lastProgressionFeedback = recomputedFeedback
+            )
         }
     }
 
@@ -693,6 +727,8 @@ class FitStudyRootStateHolder(
             }
             refreshTraining()
             refreshDashboard()
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             _state.update { it.copy(errorMessage = e.message ?: "Training konnte nicht gespeichert werden.") }
         }
@@ -843,6 +879,8 @@ class FitStudyRootStateHolder(
             studyRepository.createFolder(name, _state.value.currentFolderId)
             refreshStudy()
             _state.update { it.copy(statusMessage = "Ordner '${name.trim()}' erstellt.") }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             _state.update { it.copy(errorMessage = e.message ?: "Ordner konnte nicht erstellt werden.") }
         }
@@ -860,6 +898,8 @@ class FitStudyRootStateHolder(
             )
             refreshStudy()
             _state.update { it.copy(statusMessage = "Notiz '${title.trim()}' gespeichert.") }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             _state.update { it.copy(errorMessage = e.message ?: "Notiz konnte nicht gespeichert werden.") }
         }
@@ -882,6 +922,8 @@ class FitStudyRootStateHolder(
             refreshStudy()
             refreshDashboard()
             _state.update { it.copy(statusMessage = "Prüfung '${title.trim()}' angelegt.") }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             _state.update { it.copy(errorMessage = e.message ?: "Prüfung konnte nicht gespeichert werden.") }
         }
@@ -900,6 +942,8 @@ class FitStudyRootStateHolder(
             refreshDashboard()
             val label = if (isReading) "Lesezeit" else "Lernzeit"
             _state.update { it.copy(statusMessage = "$durationMinutes Min. $label eingetragen.") }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             _state.update { it.copy(errorMessage = e.message ?: "Einheit konnte nicht gespeichert werden.") }
         }
@@ -931,6 +975,14 @@ class FitStudyRootStateHolder(
     suspend fun advancePomodoroPhase() {
         val current = _state.value
         val activeKind = current.activeTimer?.kind ?: TimerKind.STUDY_POMODORO_FOCUS
+        if (activeKind != TimerKind.STUDY_POMODORO_FOCUS && activeKind != TimerKind.STUDY_POMODORO_BREAK) {
+            _state.update {
+                it.copy(
+                    statusMessage = "Ein Trainings-Timer ist aktiv. Bitte beende ihn zuerst, um eine Pomodoro-Phase zu starten."
+                )
+            }
+            return
+        }
         val completed = if (activeKind == TimerKind.STUDY_POMODORO_FOCUS) {
             current.completedPomodoroCycles + 1
         } else {
@@ -960,18 +1012,12 @@ class FitStudyRootStateHolder(
         val sleepDebt = SleepDebtCalculator.calculateDebt(sleep, sleepTarget)
         val pose = _state.value.selectedPhotoPose
         val photos = progressPhotoRepository.listByPose(pose)
-        val ghostBytes = photos.firstOrNull()?.let { entry ->
-            runCatching { progressPhotoRepository.readPhotoBytes(entry) }.getOrNull()
-        }
+        val ghostBytes = photos.firstOrNull()?.let { readPhotoBytesOrNull(it) }
 
         val beforeEntry = photos.lastOrNull()
         val afterEntry = photos.firstOrNull()?.takeIf { photos.size >= 2 }
-        val beforeBytes = beforeEntry?.takeIf { afterEntry != null }?.let {
-            runCatching { progressPhotoRepository.readPhotoBytes(it) }.getOrNull()
-        }
-        val afterBytes = afterEntry?.let {
-            runCatching { progressPhotoRepository.readPhotoBytes(it) }.getOrNull()
-        }
+        val beforeBytes = beforeEntry?.takeIf { afterEntry != null }?.let { readPhotoBytesOrNull(it) }
+        val afterBytes = afterEntry?.let { readPhotoBytesOrNull(it) }
 
         _state.update {
             it.copy(
@@ -1031,6 +1077,8 @@ class FitStudyRootStateHolder(
                 )
             }
             refreshProfileBody()
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             _state.update {
                 it.copy(
@@ -1047,6 +1095,8 @@ class FitStudyRootStateHolder(
             refreshProfileBody()
             refreshDashboard()
             _state.update { it.copy(statusMessage = "Schlafeintrag gespeichert.") }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             _state.update { it.copy(errorMessage = e.message ?: "Schlaf konnte nicht gespeichert werden.") }
         }
@@ -1073,6 +1123,8 @@ class FitStudyRootStateHolder(
             )
             refreshProfileBody()
             _state.update { it.copy(statusMessage = "Fortschrittsfoto sicher im privaten Tresor gespeichert.") }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             _state.update { it.copy(errorMessage = e.message ?: "Foto konnte nicht gespeichert werden.") }
         }
@@ -1085,8 +1137,8 @@ class FitStudyRootStateHolder(
     }
 
     suspend fun loadComparisonPair(beforeEntry: ProgressPhotoEntity, afterEntry: ProgressPhotoEntity) {
-        val beforeBytes = runCatching { progressPhotoRepository.readPhotoBytes(beforeEntry) }.getOrNull()
-        val afterBytes = runCatching { progressPhotoRepository.readPhotoBytes(afterEntry) }.getOrNull()
+        val beforeBytes = readPhotoBytesOrNull(beforeEntry)
+        val afterBytes = readPhotoBytesOrNull(afterEntry)
         _state.update {
             it.copy(
                 compareBeforePhotoBytes = beforeBytes,
@@ -1097,8 +1149,18 @@ class FitStudyRootStateHolder(
         }
     }
 
+    private suspend fun readPhotoBytesOrNull(entry: ProgressPhotoEntity): ByteArray? = try {
+        progressPhotoRepository.readPhotoBytes(entry)
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Exception) {
+        null
+    }
+
     suspend fun exportEncryptedBackup(passphrase: String): ByteArray? = try {
         backupManager.exportEncryptedBackup(passphrase)
+    } catch (ce: CancellationException) {
+        throw ce
     } catch (e: Exception) {
         _state.update { it.copy(errorMessage = e.message ?: "Backup-Erstellung fehlgeschlagen.") }
         null

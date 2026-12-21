@@ -20,6 +20,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +69,14 @@ fun ProfileBodyScreen(
 
     var sleepDateInput by remember { mutableStateOf(uiState.today.toString()) }
     var sleepHoursInput by remember { mutableStateOf("7,5") }
+    var sleepInputError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(uiState.profile?.weightKg) {
+        uiState.profile?.weightKg?.let { weightInput = formatOneDecimalDe(it) }
+    }
+    LaunchedEffect(uiState.today) {
+        sleepDateInput = uiState.today.toString()
+    }
 
     var showExportDialog by remember { mutableStateOf(false) }
     var showRestoreDialog by remember { mutableStateOf(false) }
@@ -206,26 +215,44 @@ fun ProfileBodyScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = sleepDateInput,
-                        onValueChange = { sleepDateInput = it },
+                        onValueChange = {
+                            sleepDateInput = it
+                            sleepInputError = null
+                        },
                         label = { Text("Datum (JJJJ-MM-TT)") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
                         value = sleepHoursInput,
-                        onValueChange = { sleepHoursInput = it },
+                        onValueChange = {
+                            sleepHoursInput = it
+                            sleepInputError = null
+                        },
                         label = { Text("Stunden") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.weight(0.7f)
                     )
                 }
+                sleepInputError?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                }
                 OutlinedButton(
                     onClick = {
-                        val date = parseLocalDateFlexible(sleepDateInput) ?: uiState.today
-                        val hours = parseDoubleDe(sleepHoursInput) ?: return@OutlinedButton
-                        val mins = (hours * 60.0).toInt().coerceIn(0, 24 * 60)
-                        onLogSleep(date, mins)
+                        val date = parseLocalDateFlexible(sleepDateInput)
+                        val hours = parseDoubleDe(sleepHoursInput)
+                        when {
+                            date == null ->
+                                sleepInputError = "Bitte ein gültiges Datum eingeben (JJJJ-MM-TT oder TT.MM.JJJJ)."
+                            hours == null || hours !in 0.0..24.0 ->
+                                sleepInputError = "Bitte eine gültige Schlafdauer zwischen 0 und 24 Std. eingeben."
+                            else -> {
+                                sleepInputError = null
+                                val mins = (hours * 60.0).toInt().coerceIn(0, 24 * 60)
+                                onLogSleep(date, mins)
+                            }
+                        }
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {

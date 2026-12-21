@@ -36,6 +36,7 @@ import com.fitstudy.app.ui.components.formatOneDecimalDe
 import com.fitstudy.app.ui.components.parseDoubleDe
 import com.fitstudy.app.ui.components.parseIntSafe
 import com.fitstudy.shared.db.ExerciseEntity
+import com.fitstudy.shared.domain.training.PrType
 import com.fitstudy.shared.domain.training.WorkoutType
 import com.fitstudy.shared.ports.TimerKind
 import kotlin.math.roundToInt
@@ -63,6 +64,8 @@ fun TrainingScreen(
     var sessionTitle by remember { mutableStateOf("") }
     var durationInput by remember { mutableStateOf("45") }
     var distanceInput by remember { mutableStateOf("") }
+    var setInputError by remember { mutableStateOf<String?>(null) }
+    var workoutInputError by remember { mutableStateOf<String?>(null) }
 
     var soreness by remember { mutableFloatStateOf(2f) }
     var stress by remember { mutableFloatStateOf(2f) }
@@ -103,8 +106,11 @@ fun TrainingScreen(
                 Text("Warm-up- & Satzpausen-Timer", style = MaterialTheme.typography.titleMedium)
                 val timer = uiState.activeTimer
                 if (timer != null) {
+                    val isPomodoroTimer = timer.kind == TimerKind.STUDY_POMODORO_FOCUS ||
+                        timer.kind == TimerKind.STUDY_POMODORO_BREAK
+                    val prefix = if (isPomodoroTimer) "Aktiver Lern-Timer: " else ""
                     Text(
-                        text = "${timer.label}: ${formatCountdownMmSs(uiState.activeTimerRemainingSeconds)}",
+                        text = "$prefix${timer.label}: ${formatCountdownMmSs(uiState.activeTimerRemainingSeconds)}",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -145,7 +151,10 @@ fun TrainingScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = weightInput,
-                        onValueChange = { weightInput = it },
+                        onValueChange = {
+                            weightInput = it
+                            setInputError = null
+                        },
                         label = { Text("Gewicht (kg)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
@@ -153,18 +162,34 @@ fun TrainingScreen(
                     )
                     OutlinedTextField(
                         value = repsInput,
-                        onValueChange = { repsInput = it },
+                        onValueChange = {
+                            repsInput = it
+                            setInputError = null
+                        },
                         label = { Text("Wdh.") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
                 }
+                setInputError?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = {
-                            val ex = activeExercise ?: return@Button
-                            onAddDraftSet(ex, parseDoubleDe(weightInput) ?: 0.0, parseIntSafe(repsInput) ?: 0, false)
+                            val ex = activeExercise
+                            val weight = parseDoubleDe(weightInput)
+                            val reps = parseIntSafe(repsInput)
+                            when {
+                                ex == null -> setInputError = "Bitte wähle zuerst eine Übung aus."
+                                weight == null || weight < 0.0 -> setInputError = "Bitte ein gültiges Gewicht (>= 0 kg) eingeben."
+                                reps == null || reps <= 0 -> setInputError = "Bitte gültige Wiederholungen (> 0) eingeben."
+                                else -> {
+                                    setInputError = null
+                                    onAddDraftSet(ex, weight, reps, false)
+                                }
+                            }
                         },
                         modifier = Modifier.weight(1f)
                     ) {
@@ -172,8 +197,18 @@ fun TrainingScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            val ex = activeExercise ?: return@OutlinedButton
-                            onAddDraftSet(ex, parseDoubleDe(weightInput) ?: 0.0, parseIntSafe(repsInput) ?: 0, true)
+                            val ex = activeExercise
+                            val weight = parseDoubleDe(weightInput)
+                            val reps = parseIntSafe(repsInput)
+                            when {
+                                ex == null -> setInputError = "Bitte wähle zuerst eine Übung aus."
+                                weight == null || weight < 0.0 -> setInputError = "Bitte ein gültiges Gewicht (>= 0 kg) eingeben."
+                                reps == null || reps <= 0 -> setInputError = "Bitte gültige Wiederholungen (> 0) eingeben."
+                                else -> {
+                                    setInputError = null
+                                    onAddDraftSet(ex, weight, reps, true)
+                                }
+                            }
                         },
                         modifier = Modifier.weight(1f)
                     ) {
@@ -213,7 +248,7 @@ fun TrainingScreen(
                             )
                             if (fb.newPrTypes.isNotEmpty()) {
                                 Text(
-                                    text = "Neuer Rekord (PR): ${fb.newPrTypes.joinToString { it.name }}",
+                                    text = "Neuer Rekord (PR): ${fb.newPrTypes.joinToString { prTypeLabelDe(it) }}",
                                     style = MaterialTheme.typography.labelMedium
                                 )
                             }
@@ -251,14 +286,32 @@ fun TrainingScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
+                workoutInputError?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                }
                 Button(
                     onClick = {
-                        onSaveWorkout(
-                            sessionTitle,
-                            parseIntSafe(durationInput),
-                            parseDoubleDe(distanceInput),
-                            ""
-                        )
+                        val duration = if (durationInput.isBlank()) {
+                            null
+                        } else {
+                            parseIntSafe(durationInput)?.takeIf { it >= 0 }
+                        }
+                        if (durationInput.isNotBlank() && duration == null) {
+                            workoutInputError = "Bitte eine gültige Dauer in Minuten (>= 0) eingeben."
+                            return@Button
+                        }
+                        val isEndurance = uiState.selectedWorkoutType == WorkoutType.ENDURANCE_MANUAL
+                        val distance = if (isEndurance && distanceInput.isNotBlank()) {
+                            parseDoubleDe(distanceInput)?.takeIf { it >= 0.0 }
+                        } else {
+                            null
+                        }
+                        if (isEndurance && distanceInput.isNotBlank() && distance == null) {
+                            workoutInputError = "Bitte eine gültige Distanz in km (>= 0) eingeben."
+                            return@Button
+                        }
+                        workoutInputError = null
+                        onSaveWorkout(sessionTitle, duration, distance, "")
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -331,6 +384,13 @@ fun TrainingScreen(
             }
         }
     }
+}
+
+private fun prTypeLabelDe(type: PrType): String = when (type) {
+    PrType.MAX_WEIGHT -> "Höchstgewicht"
+    PrType.MAX_REPS -> "Meiste Wdh."
+    PrType.MAX_VOLUME -> "Höchstes Volumen"
+    PrType.BEST_ESTIMATED_1RM -> "Bestes gesch. 1RM"
 }
 
 @Composable

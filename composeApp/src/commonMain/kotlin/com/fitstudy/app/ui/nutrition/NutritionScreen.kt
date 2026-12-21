@@ -1,5 +1,6 @@
 package com.fitstudy.app.ui.nutrition
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -290,6 +291,7 @@ private fun LogFoodDialog(
 ) {
     var amountInput by remember { mutableStateOf("100") }
     var unit by remember { mutableStateOf(CanonicalUnit.GRAM) }
+    var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -299,11 +301,17 @@ private fun LogFoodDialog(
                 Text("Mahlzeit: $mealSlot", style = MaterialTheme.typography.labelMedium)
                 OutlinedTextField(
                     value = amountInput,
-                    onValueChange = { amountInput = it },
+                    onValueChange = {
+                        amountInput = it
+                        error = null
+                    },
                     label = { Text("Menge") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true
                 )
+                error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(
                         selected = unit == CanonicalUnit.GRAM,
@@ -327,8 +335,12 @@ private fun LogFoodDialog(
         },
         confirmButton = {
             Button(onClick = {
-                val amount = parseDoubleDe(amountInput) ?: return@Button
-                if (amount > 0.0) onConfirm(amount, unit)
+                val amount = parseDoubleDe(amountInput)
+                if (amount == null || amount <= 0.0) {
+                    error = "Bitte eine gültige Menge (> 0) eingeben."
+                } else {
+                    onConfirm(amount, unit)
+                }
             }) {
                 Text("Hinzufügen")
             }
@@ -355,32 +367,45 @@ private fun ManualFoodDialog(
     var carbs by remember { mutableStateOf(initialCarbs.ifBlank { "20" }) }
     var fat by remember { mutableStateOf(initialFat.ifBlank { "5" }) }
     var grams by remember { mutableStateOf("100") }
+    var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Manueller Eintrag ($mealSlot)") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true)
-                OutlinedTextField(value = kcal, onValueChange = { kcal = it }, label = { Text("kcal pro 100 g") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+                OutlinedTextField(value = name, onValueChange = { name = it; error = null }, label = { Text("Name") }, singleLine = true)
+                OutlinedTextField(value = kcal, onValueChange = { kcal = it; error = null }, label = { Text("kcal pro 100 g") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(value = protein, onValueChange = { protein = it }, label = { Text("E (g)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(value = carbs, onValueChange = { carbs = it }, label = { Text("KH (g)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(value = fat, onValueChange = { fat = it }, label = { Text("F (g)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = protein, onValueChange = { protein = it; error = null }, label = { Text("E (g)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = carbs, onValueChange = { carbs = it; error = null }, label = { Text("KH (g)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = fat, onValueChange = { fat = it; error = null }, label = { Text("F (g)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
                 }
-                OutlinedTextField(value = grams, onValueChange = { grams = it }, label = { Text("Menge (g)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                OutlinedTextField(value = grams, onValueChange = { grams = it; error = null }, label = { Text("Menge (g)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                }
             }
         },
         confirmButton = {
             Button(onClick = {
-                onConfirm(
-                    name,
-                    parseIntSafe(kcal) ?: 0,
-                    parseDoubleDe(protein) ?: 0.0,
-                    parseDoubleDe(carbs) ?: 0.0,
-                    parseDoubleDe(fat) ?: 0.0,
-                    parseDoubleDe(grams) ?: 100.0
-                )
+                val parsedKcal = parseIntSafe(kcal)
+                val parsedP = parseDoubleDe(protein)
+                val parsedC = parseDoubleDe(carbs)
+                val parsedF = parseDoubleDe(fat)
+                val parsedG = parseDoubleDe(grams)
+                when {
+                    name.isBlank() -> error = "Bitte gib einen Namen ein."
+                    parsedKcal == null || parsedKcal < 0 -> error = "Bitte gültige kcal (>= 0) eingeben."
+                    parsedP == null || parsedP < 0.0 -> error = "Bitte gültiges Eiweiß (>= 0 g) eingeben."
+                    parsedC == null || parsedC < 0.0 -> error = "Bitte gültige Kohlenhydrate (>= 0 g) eingeben."
+                    parsedF == null || parsedF < 0.0 -> error = "Bitte gültiges Fett (>= 0 g) eingeben."
+                    parsedG == null || parsedG <= 0.0 -> error = "Bitte eine gültige Menge (> 0 g) eingeben."
+                    else -> {
+                        error = null
+                        onConfirm(name.trim(), parsedKcal, parsedP, parsedC, parsedF, parsedG)
+                    }
+                }
             }) { Text("Speichern") }
         },
         dismissButton = {
@@ -397,32 +422,68 @@ private fun SimpleRecipeDialog(
 ) {
     var name by remember { mutableStateOf("") }
     var servings by remember { mutableStateOf("2") }
-    var selectedFood by remember { mutableStateOf(availableFoods.firstOrNull()) }
+    var selectedFood by remember(availableFoods) { mutableStateOf(availableFoods.firstOrNull()) }
     var amount by remember { mutableStateOf("100") }
+    var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Neues Rezept") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Rezeptname") }, singleLine = true)
-                OutlinedTextField(value = servings, onValueChange = { servings = it }, label = { Text("Portionen") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
-                OutlinedTextField(value = amount, onValueChange = { amount = it }, label = { Text("Zutat-Menge (g)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                Text(
-                    text = "Hauptzutat: ${selectedFood?.name ?: "Keine verfügbar"}",
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                OutlinedTextField(value = name, onValueChange = { name = it; error = null }, label = { Text("Rezeptname") }, singleLine = true)
+                OutlinedTextField(value = servings, onValueChange = { servings = it; error = null }, label = { Text("Portionen") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+                OutlinedTextField(value = amount, onValueChange = { amount = it; error = null }, label = { Text("Zutat-Menge (g)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                Text("Zutat wählen:", style = MaterialTheme.typography.labelLarge)
+                if (availableFoods.isEmpty()) {
+                    Text(
+                        text = "Keine Lebensmittel im aktuellen Suchergebnis verfügbar.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        availableFoods.take(12).forEach { candidate ->
+                            FilterChip(
+                                selected = selectedFood?.id == candidate.id,
+                                onClick = {
+                                    selectedFood = candidate
+                                    error = null
+                                },
+                                label = { Text(candidate.name) }
+                            )
+                        }
+                    }
+                }
+                error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                }
             }
         },
         confirmButton = {
             Button(onClick = {
-                val food = selectedFood ?: return@Button
-                val grams = parseDoubleDe(amount) ?: 100.0
-                onConfirm(
-                    name.ifBlank { "Rezept" },
-                    maxOf(1, parseIntSafe(servings) ?: 1),
-                    listOf(RecipeIngredientDraft(food, grams, CanonicalUnit.GRAM))
-                )
+                val food = selectedFood
+                val parsedServings = parseIntSafe(servings)
+                val grams = parseDoubleDe(amount)
+                when {
+                    name.isBlank() -> error = "Bitte gib einen Rezeptnamen ein."
+                    parsedServings == null || parsedServings <= 0 -> error = "Bitte gültige Portionen (> 0) eingeben."
+                    food == null -> error = "Bitte wähle eine Zutat aus."
+                    grams == null || grams <= 0.0 -> error = "Bitte eine gültige Zutat-Menge (> 0 g) eingeben."
+                    else -> {
+                        error = null
+                        onConfirm(
+                            name.trim(),
+                            parsedServings,
+                            listOf(RecipeIngredientDraft(food, grams, CanonicalUnit.GRAM))
+                        )
+                    }
+                }
             }) { Text("Speichern") }
         },
         dismissButton = {

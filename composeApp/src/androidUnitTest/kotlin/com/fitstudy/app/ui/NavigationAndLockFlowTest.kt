@@ -43,9 +43,12 @@ class NavigationAndLockFlowTest {
         override fun today(): LocalDate = currentDate
     }
 
-    private class FakeBiometricPort(var nextResult: Boolean = true) : BiometricPort {
+    private class FakeBiometricPort(
+        var available: Boolean = true,
+        var nextResult: Boolean = true
+    ) : BiometricPort {
         var promptCalls: Int = 0
-        override fun isBiometricAvailable(): Boolean = true
+        override fun isBiometricAvailable(): Boolean = available
         override suspend fun authenticate(promptTitle: String, promptSubtitle: String?): Boolean {
             promptCalls++
             return nextResult
@@ -201,6 +204,67 @@ class NavigationAndLockFlowTest {
             // Verify FTS5 index works against real Android resources & BundledSQLiteDriver
             stateHolder.searchFoods("Haferflocken")
             assertTrue(stateHolder.state.value.foodSearchResults.isNotEmpty())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun appState_rejectsFullAppLockWithoutDeviceCredentials() = runTest {
+        val db = createInMemoryDb()
+        try {
+            val biometric = FakeBiometricPort(available = false, nextResult = false)
+            val stateHolder = FitStudyRootStateHolder(
+                db = db,
+                clock = FakeClock(),
+                biometricPort = biometric,
+                fileStoragePort = InMemoryFileStorage(),
+                aiVisionPort = NoOpVisionPort,
+                timerServicePort = NoOpTimerServicePort,
+                backupCryptoPort = PassThroughCryptoPort
+            )
+
+            stateHolder.initialize()
+            assertTrue(stateHolder.submitOnboarding(sampleUserProfile(LocalDate(2004, 5, 10))).accepted)
+
+            stateHolder.setLockMode(AppLockMode.FULL_APP)
+            assertEquals(AppLockMode.OFF, stateHolder.state.value.lockMode)
+            assertFalse(stateHolder.state.value.showLockGate)
+            assertEquals(
+                "Bitte richte zuerst eine Geräte-Sperre (PIN, Muster oder Biometrie) in den Android-Einstellungen ein.",
+                stateHolder.state.value.errorMessage
+            )
+            assertEquals("OFF", db.userProfileDao().getProfile()?.lockMode)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun appState_advancePomodoroPhaseHandlesActiveWorkoutTimerGracefully() = runTest {
+        val db = createInMemoryDb()
+        try {
+            val stateHolder = FitStudyRootStateHolder(
+                db = db,
+                clock = FakeClock(),
+                biometricPort = FakeBiometricPort(available = true),
+                fileStoragePort = InMemoryFileStorage(),
+                aiVisionPort = NoOpVisionPort,
+                timerServicePort = NoOpTimerServicePort,
+                backupCryptoPort = PassThroughCryptoPort
+            )
+
+            stateHolder.initialize()
+            assertTrue(stateHolder.submitOnboarding(sampleUserProfile(LocalDate(2004, 5, 10))).accepted)
+
+            stateHolder.startTimer(TimerKind.WORKOUT_REST, "Satzpause", 90)
+            // Must not throw IllegalArgumentException from PomodoroEngine.nextPhase
+            stateHolder.advancePomodoroPhase()
+            assertEquals(TimerKind.WORKOUT_REST, stateHolder.state.value.activeTimer?.kind)
+            assertEquals(
+                "Ein Trainings-Timer ist aktiv. Bitte beende ihn zuerst, um eine Pomodoro-Phase zu starten.",
+                stateHolder.state.value.statusMessage
+            )
         } finally {
             db.close()
         }

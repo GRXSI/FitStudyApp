@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -41,7 +42,7 @@ fun OnboardingScreen(
     onSubmit: (UserProfile) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var birthDateInput by remember { mutableStateOf("2004-05-15") }
+    var birthDateInput by remember { mutableStateOf("") }
     var selectedSex by remember { mutableStateOf(Sex.MALE) }
     var heightInput by remember { mutableStateOf("180") }
     var weightInput by remember { mutableStateOf("75") }
@@ -51,12 +52,13 @@ fun OnboardingScreen(
     var sleepTargetInput by remember { mutableStateOf("8,0") }
     var localValidationError by remember { mutableStateOf<String?>(null) }
 
-    val displayedError = errorMessage ?: localValidationError
+    val displayedError = localValidationError ?: errorMessage
 
     Surface(modifier = modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .safeDrawingPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -79,6 +81,7 @@ fun OnboardingScreen(
                     localValidationError = null
                 },
                 label = { Text("Geburtsdatum (JJJJ-MM-TT oder TT.MM.JJJJ)") },
+                placeholder = { Text("JJJJ-MM-TT") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )

@@ -193,7 +193,7 @@ fun FitStudyApp(
                                 onAddDraftSet = { exercise, weight, reps, isWarmup ->
                                     scope.launch { stateHolder.addDraftSet(exercise, weight, reps, isWarmup) }
                                 },
-                                onRemoveDraftSet = stateHolder::removeDraftSet,
+                                onRemoveDraftSet = { idx -> scope.launch { stateHolder.removeDraftSet(idx) } },
                                 onSaveWorkout = { title, duration, distance, notes ->
                                     scope.launch { stateHolder.saveWorkoutSession(title, duration, distance, notes) }
                                 },

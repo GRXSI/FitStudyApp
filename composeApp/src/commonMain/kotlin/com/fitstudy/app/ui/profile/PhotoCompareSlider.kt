@@ -23,15 +23,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 expect fun decodeProgressPhotoBitmap(bytes: ByteArray): ImageBitmap?
@@ -44,12 +49,31 @@ fun PhotoCompareSlider(
     afterLabel: String,
     modifier: Modifier = Modifier
 ) {
-    val beforeBitmap = remember(beforeBytes) { beforeBytes?.let(::decodeProgressPhotoBitmap) }
-    val afterBitmap = remember(afterBytes) { afterBytes?.let(::decodeProgressPhotoBitmap) }
+    val beforeBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = beforeBytes) {
+        value = if (beforeBytes == null || beforeBytes.isEmpty()) {
+            null
+        } else {
+            withContext(Dispatchers.Default) {
+                decodeProgressPhotoBitmap(beforeBytes)
+            }
+        }
+    }
+    val afterBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = afterBytes) {
+        value = if (afterBytes == null || afterBytes.isEmpty()) {
+            null
+        } else {
+            withContext(Dispatchers.Default) {
+                decodeProgressPhotoBitmap(afterBytes)
+            }
+        }
+    }
     var splitFraction by remember { mutableFloatStateOf(0.5f) }
     var sideBySide by remember { mutableStateOf(false) }
 
-    if (beforeBitmap == null || afterBitmap == null) {
+    val loadedBefore = beforeBitmap
+    val loadedAfter = afterBitmap
+
+    if (loadedBefore == null || loadedAfter == null) {
         Text(
             text = "Mindestens zwei Fortschrittsfotos dieser Pose erforderlich, um einen Vorher/Nachher-Vergleich zu zeigen.",
             style = MaterialTheme.typography.bodyMedium,
@@ -85,7 +109,7 @@ fun PhotoCompareSlider(
             ) {
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     Image(
-                        bitmap = beforeBitmap,
+                        bitmap = loadedBefore,
                         contentDescription = "Vorher ($beforeLabel)",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -102,7 +126,7 @@ fun PhotoCompareSlider(
                 }
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     Image(
-                        bitmap = afterBitmap,
+                        bitmap = loadedAfter,
                         contentDescription = "Nachher ($afterLabel)",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -127,32 +151,30 @@ fun PhotoCompareSlider(
                     .clipToBounds()
             ) {
                 val totalWidth = maxWidth
+                val clampedFraction = splitFraction.coerceIn(0f, 1f)
                 Image(
-                    bitmap = afterBitmap,
+                    bitmap = loadedAfter,
                     contentDescription = "Nachher ($afterLabel)",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-                Box(
+                Image(
+                    bitmap = loadedBefore,
+                    contentDescription = "Vorher ($beforeLabel)",
+                    contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .fillMaxHeight()
-                        .width(totalWidth * splitFraction)
-                        .clipToBounds()
-                ) {
-                    Image(
-                        bitmap = beforeBitmap,
-                        contentDescription = "Vorher ($beforeLabel)",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .width(totalWidth)
-                    )
-                }
+                        .fillMaxSize()
+                        .drawWithContent {
+                            clipRect(right = size.width * clampedFraction) {
+                                this@drawWithContent.drawContent()
+                            }
+                        }
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxHeight()
                         .width(2.dp)
-                        .offset(x = totalWidth * splitFraction)
+                        .offset(x = totalWidth * clampedFraction)
                         .background(Color.White)
                 )
                 Text(

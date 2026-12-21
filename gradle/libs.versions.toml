@@ -12,6 +12,9 @@ ktor = "3.1.2"
 kotlinx-datetime = "0.6.2"
 kotlinx-serialization = "1.8.1"
 kotlinx-coroutines = "1.10.2"
+mlkit-barcode = "18.3.1"
+mlkit-text-recognition = "19.0.1"
+androidx-work = "2.10.1"
 
 android-compileSdk = "35"
 android-minSdk = "26"
@@ -29,6 +32,11 @@ androidx-sqlite-bundled = { module = "androidx.sqlite:sqlite-bundled", version.r
 
 koin-core = { module = "io.insert-koin:koin-core", version.ref = "koin" }
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
+ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
+
+mlkit-barcode-scanning = { module = "com.google.android.gms:play-services-mlkit-barcode-scanning", version.ref = "mlkit-barcode" }
+mlkit-text-recognition = { module = "com.google.android.gms:play-services-mlkit-text-recognition", version.ref = "mlkit-text-recognition" }
+androidx-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "androidx-work" }
 
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity-compose" }
 androidx-biometric = { module = "androidx.biometric:biometric", version.ref = "androidx-biometric" }

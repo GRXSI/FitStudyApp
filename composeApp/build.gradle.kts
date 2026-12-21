@@ -29,6 +29,9 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
             implementation(libs.androidx.biometric)
+            implementation(libs.mlkit.barcode.scanning)
+            implementation(libs.mlkit.text.recognition)
+            implementation(libs.androidx.work.runtime.ktx)
         }
 
         androidUnitTest.dependencies {

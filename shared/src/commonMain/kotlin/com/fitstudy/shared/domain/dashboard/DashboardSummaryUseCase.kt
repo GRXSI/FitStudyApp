@@ -20,6 +20,15 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.minus
 import kotlin.math.roundToInt
 
+data class DailyActivityBar(
+    val date: LocalDate,
+    val labelDe: String,
+    val consumedKcal: Int,
+    val burnedKcal: Int,
+    val studyMinutes: Int,
+    val workoutsCount: Int
+)
+
 /**
  * Aggregated "Heute" dashboard snapshot across nutrition, hydration, training, sleep, and study.
  */
@@ -33,7 +42,11 @@ data class DashboardSummary(
     val sleepSummary: SleepDebtSummary,
     val nextExam: ExamCountdownStatus?,
     val workoutStreak: StreakStatus,
-    val studyStreak: StreakStatus
+    val studyStreak: StreakStatus,
+    val burnedKcalToday: Int = 0,
+    val netKcalToday: Int = consumedMacros.kcal - burnedKcalToday,
+    val dailyBarsLast7Days: List<DailyActivityBar> = emptyList(),
+    val coachAdvice: CoachAdvice? = null
 )
 
 /**
@@ -79,7 +92,10 @@ class DashboardSummaryUseCase(
         val targets = profile?.let { CalorieMacroCalculator.calculateTargets(it, today) }
         val consumedMacros = nutritionRepository.dailyTotals(today)
         val waterMl = waterTracker.dailyWaterMl(today)
-        val workoutsTodayCount = workoutRepository.sessionsForDate(today).size
+        val sessionsToday = workoutRepository.sessionsForDate(today)
+        val workoutsTodayCount = sessionsToday.size
+        val burnedKcalToday = sessionsToday.sumOf { it.burnedKcal.coerceAtLeast(0) }
+        val netKcalToday = consumedMacros.kcal - burnedKcalToday
         val studyMinutesToday = studyRepository.totalStudyMinutesOnDate(today)
 
         val sleepTargetHours = profile?.sleepTargetHours ?: DEFAULT_SLEEP_TARGET_HOURS
@@ -91,6 +107,7 @@ class DashboardSummaryUseCase(
             targetHoursPerNight = sleepTargetHours
         )
         val nextExam = studyRepository.listUpcomingExams(today).firstOrNull()
+        val latestRecovery = workoutRepository.recoveryChecksForDate(today).lastOrNull()
 
         val workoutDates = db.workoutDao()
             .distinctDatesUpTo(todayIso)
@@ -112,6 +129,31 @@ class DashboardSummaryUseCase(
             today = today
         )
 
+        val dailyBars = (6 downTo 0).map { offset ->
+            val d = today.minus(DatePeriod(days = offset))
+            val dIso = d.toString()
+            val daySessions = db.workoutDao().sessionsForDate(dIso)
+            DailyActivityBar(
+                date = d,
+                labelDe = shortDayLabelDe(d),
+                consumedKcal = db.mealLogDao().totalKcalBetween(dIso, dIso),
+                burnedKcal = daySessions.sumOf { it.burnedKcal.coerceAtLeast(0) },
+                studyMinutes = db.studySessionDao().totalMinutesForDate(dIso),
+                workoutsCount = daySessions.size
+            )
+        }
+
+        val coachAdvice = StudyFitnessCoachEngine.advise(
+            nextExam = nextExam,
+            sleepSummary = sleepSummary,
+            latestRecovery = latestRecovery,
+            consumedKcal = consumedMacros.kcal,
+            consumedProteinG = consumedMacros.proteinGrams,
+            targets = targets,
+            burnedKcalToday = burnedKcalToday,
+            workoutStreak = workoutStreak
+        )
+
         return DashboardSummary(
             date = today,
             targets = targets,
@@ -122,8 +164,23 @@ class DashboardSummaryUseCase(
             sleepSummary = sleepSummary,
             nextExam = nextExam,
             workoutStreak = workoutStreak,
-            studyStreak = studyStreak
+            studyStreak = studyStreak,
+            burnedKcalToday = burnedKcalToday,
+            netKcalToday = netKcalToday,
+            dailyBarsLast7Days = dailyBars,
+            coachAdvice = coachAdvice
         )
+    }
+
+    private fun shortDayLabelDe(date: LocalDate): String = when (date.dayOfWeek.name) {
+        "MONDAY" -> "Mo"
+        "TUESDAY" -> "Di"
+        "WEDNESDAY" -> "Mi"
+        "THURSDAY" -> "Do"
+        "FRIDAY" -> "Fr"
+        "SATURDAY" -> "Sa"
+        "SUNDAY" -> "So"
+        else -> ""
     }
 
     suspend fun loadPeriodOverview(startDate: LocalDate, endDate: LocalDate): PeriodOverview {

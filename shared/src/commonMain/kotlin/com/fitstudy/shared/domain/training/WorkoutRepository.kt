@@ -3,6 +3,7 @@ package com.fitstudy.shared.domain.training
 import com.fitstudy.shared.core.AppClock
 import com.fitstudy.shared.core.SystemAppClock
 import com.fitstudy.shared.db.ActiveTimerEntity
+import com.fitstudy.shared.db.ActiveWorkoutSessionEntity
 import com.fitstudy.shared.db.ExerciseEntity
 import com.fitstudy.shared.db.FitStudyDatabase
 import com.fitstudy.shared.db.RecoveryCheckEntity
@@ -49,7 +50,9 @@ class WorkoutRepository(
         enduranceExerciseId: Long? = null,
         notes: String = "",
         startedAtEpochMillis: Long = clock.nowEpochMillis(),
-        endedAtEpochMillis: Long? = null
+        endedAtEpochMillis: Long? = null,
+        burnedKcal: Int? = null,
+        weightKgForEstimate: Double = CalorieBurnEstimator.DEFAULT_WEIGHT_KG
     ): Long {
         val trimmedTitle = title.trim()
         require(trimmedTitle.isNotEmpty()) { "Workout title must not be blank" }
@@ -87,6 +90,17 @@ class WorkoutRepository(
             emptyList()
         }
 
+        val resolvedBurnedKcal = burnedKcal ?: if (durationMinutes != null && durationMinutes > 0) {
+            CalorieBurnEstimator.estimateBurnedKcal(
+                workoutType = type,
+                activeSeconds = durationMinutes.toLong() * SECONDS_PER_MINUTE,
+                weightKg = weightKgForEstimate,
+                completedSetsCount = resolvedSets.count { !it.isWarmup }
+            )
+        } else {
+            0
+        }
+
         val session = WorkoutSessionEntity(
             dateIso = date.toString(),
             title = trimmedTitle,
@@ -95,10 +109,108 @@ class WorkoutRepository(
             durationMinutes = durationMinutes,
             notes = notes.trim(),
             workoutType = type.name,
-            distanceKm = distanceKm
+            distanceKm = distanceKm,
+            burnedKcal = resolvedBurnedKcal
         )
 
         return db.workoutDao().insertSessionWithSets(session, resolvedSets)
+    }
+
+    suspend fun startLiveWorkout(
+        type: WorkoutType,
+        title: String = ""
+    ): ActiveWorkoutState {
+        val state = ActiveWorkoutEngine.start(
+            workoutType = type,
+            title = title,
+            nowEpochMillis = clock.nowEpochMillis()
+        )
+        persistActiveWorkout(state)
+        return state
+    }
+
+    suspend fun loadActiveWorkout(): ActiveWorkoutState? {
+        val entity = db.activeWorkoutDao().getActive() ?: return null
+        val type = WorkoutType.entries.firstOrNull { it.name == entity.workoutType } ?: WorkoutType.STRENGTH
+        return ActiveWorkoutState(
+            workoutType = type,
+            title = entity.title,
+            startedAtEpochMillis = entity.startedAtEpochMillis,
+            accumulatedActiveSeconds = entity.accumulatedActiveSeconds,
+            pausedAtEpochMillis = entity.pausedAtEpochMillis
+        )
+    }
+
+    suspend fun pauseLiveWorkout(): ActiveWorkoutState? {
+        val current = loadActiveWorkout() ?: return null
+        val paused = ActiveWorkoutEngine.pause(current, clock.nowEpochMillis())
+        persistActiveWorkout(paused)
+        return paused
+    }
+
+    suspend fun resumeLiveWorkout(): ActiveWorkoutState? {
+        val current = loadActiveWorkout() ?: return null
+        val resumed = ActiveWorkoutEngine.resume(current, clock.nowEpochMillis())
+        persistActiveWorkout(resumed)
+        return resumed
+    }
+
+    suspend fun discardLiveWorkout() {
+        db.activeWorkoutDao().clear()
+    }
+
+    suspend fun finishLiveWorkout(
+        sets: List<WorkoutSetInput>,
+        distanceKm: Double? = null,
+        notes: String = "",
+        weightKg: Double = CalorieBurnEstimator.DEFAULT_WEIGHT_KG,
+        titleOverride: String? = null
+    ): Long {
+        val active = loadActiveWorkout()
+            ?: throw IllegalStateException("Keine aktive Trainingssession vorhanden.")
+        val now = clock.nowEpochMillis()
+        val activeSeconds = ActiveWorkoutEngine.elapsedActiveSeconds(active, now)
+        val durationMinutes = ((activeSeconds + 30L) / 60L).toInt().coerceAtLeast(1)
+        val workingSetsCount = sets.count { !it.isWarmup }
+        val burnedKcal = CalorieBurnEstimator.estimateBurnedKcal(
+            workoutType = active.workoutType,
+            activeSeconds = activeSeconds,
+            weightKg = weightKg,
+            completedSetsCount = workingSetsCount
+        )
+        val finalTitle = titleOverride?.trim()?.takeIf { it.isNotEmpty() } ?: active.title
+        val sessionId = logWorkout(
+            date = clock.today(),
+            title = finalTitle,
+            type = active.workoutType,
+            sets = sets,
+            durationMinutes = durationMinutes,
+            distanceKm = distanceKm,
+            notes = notes,
+            startedAtEpochMillis = active.startedAtEpochMillis,
+            endedAtEpochMillis = now,
+            burnedKcal = burnedKcal,
+            weightKgForEstimate = weightKg
+        )
+        db.activeWorkoutDao().clear()
+        return sessionId
+    }
+
+    suspend fun burnedKcalOnDate(date: LocalDate): Int =
+        db.workoutDao().sessionsForDate(date.toString()).sumOf { it.burnedKcal.coerceAtLeast(0) }
+
+    private suspend fun persistActiveWorkout(state: ActiveWorkoutState) {
+        db.activeWorkoutDao().upsert(
+            ActiveWorkoutSessionEntity(
+                id = 1,
+                workoutType = state.workoutType.name,
+                title = state.title,
+                startedAtEpochMillis = state.startedAtEpochMillis,
+                accumulatedActiveSeconds = state.accumulatedActiveSeconds,
+                pausedAtEpochMillis = state.pausedAtEpochMillis,
+                isActive = true
+            )
+        )
     }
 
     suspend fun sessionsForDate(date: LocalDate): List<WorkoutSessionEntity> =

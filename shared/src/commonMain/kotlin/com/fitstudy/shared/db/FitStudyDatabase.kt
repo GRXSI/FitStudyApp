@@ -634,7 +634,7 @@ interface RecoveryDao {
 
 @Dao
 interface BodyMeasurementDao {
-    @Query("SELECT * FROM body_measurements ORDER BY dateIso DESC")
+    @Query("SELECT * FROM body_measurements ORDER BY dateIso DESC, id DESC")
     suspend fun getAll(): List<BodyMeasurementEntity>
 
     @Insert
@@ -643,20 +643,32 @@ interface BodyMeasurementDao {
 
 @Dao
 interface ProgressPhotoDao {
-    @Query("SELECT * FROM progress_photos ORDER BY createdAtEpochMillis DESC")
+    @Query("SELECT * FROM progress_photos ORDER BY createdAtEpochMillis DESC, id DESC")
     suspend fun getAll(): List<ProgressPhotoEntity>
+
+    @Query("SELECT * FROM progress_photos WHERE pose = :pose ORDER BY createdAtEpochMillis DESC, id DESC")
+    suspend fun listByPose(pose: String): List<ProgressPhotoEntity>
+
+    @Query("SELECT * FROM progress_photos WHERE pose = :pose ORDER BY createdAtEpochMillis DESC, id DESC LIMIT 1")
+    suspend fun latestByPose(pose: String): ProgressPhotoEntity?
 
     @Insert
     suspend fun insert(photo: ProgressPhotoEntity): Long
 
     @Delete
     suspend fun delete(photo: ProgressPhotoEntity)
+
+    @Query("DELETE FROM progress_photos WHERE id = :id")
+    suspend fun deleteById(id: Long): Int
 }
 
 @Dao
 interface SleepDao {
     @Query("SELECT * FROM sleep_entries WHERE dateIso = :dateIso")
     suspend fun entriesForDate(dateIso: String): List<SleepEntryEntity>
+
+    @Query("SELECT * FROM sleep_entries ORDER BY dateIso DESC, id DESC LIMIT :limit")
+    suspend fun recent(limit: Int): List<SleepEntryEntity>
 
     @Insert
     suspend fun insert(entry: SleepEntryEntity): Long

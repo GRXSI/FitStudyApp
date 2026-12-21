@@ -15,6 +15,7 @@ kotlinx-coroutines = "1.10.2"
 mlkit-barcode = "18.3.1"
 mlkit-text-recognition = "19.0.1"
 androidx-work = "2.10.1"
+androidx-camera = "1.4.2"
 
 android-compileSdk = "35"
 android-minSdk = "26"
@@ -40,6 +41,10 @@ androidx-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version
 
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity-compose" }
 androidx-biometric = { module = "androidx.biometric:biometric", version.ref = "androidx-biometric" }
+androidx-camera-core = { module = "androidx.camera:camera-core", version.ref = "androidx-camera" }
+androidx-camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "androidx-camera" }
+androidx-camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "androidx-camera" }
+androidx-camera-view = { module = "androidx.camera:camera-view", version.ref = "androidx-camera" }
 
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 

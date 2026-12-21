@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "3dba9ed0c8231b7d7382cb3f1d814178",
+    "identityHash": "354ccaa36c16e8b4d302e35ccd4aacdd",
     "entities": [
       {
         "tableName": "user_profile",
@@ -477,7 +477,7 @@
       },
       {
         "tableName": "exercises",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `canonicalId` TEXT, `name` TEXT NOT NULL, `category` TEXT NOT NULL, `primaryMuscle` TEXT NOT NULL, `equipment` TEXT NOT NULL, `instructions` TEXT NOT NULL, `isCustom` INTEGER NOT NULL)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `canonicalId` TEXT, `name` TEXT NOT NULL, `category` TEXT NOT NULL, `primaryMuscle` TEXT NOT NULL, `equipment` TEXT NOT NULL, `instructions` TEXT NOT NULL, `isCustom` INTEGER NOT NULL, `isFavorite` INTEGER NOT NULL)",
         "fields": [
           {
             "fieldPath": "id",
@@ -525,6 +525,12 @@
             "columnName": "isCustom",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "isFavorite",
+            "columnName": "isFavorite",
+            "affinity": "INTEGER",
+            "notNull": true
           }
         ],
         "primaryKey": {
@@ -556,7 +562,7 @@
       },
       {
         "tableName": "workout_sessions",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `dateIso` TEXT NOT NULL, `title` TEXT NOT NULL, `startedAtEpochMillis` INTEGER NOT NULL, `endedAtEpochMillis` INTEGER, `durationMinutes` INTEGER, `notes` TEXT NOT NULL, `externalSource` TEXT, `externalSyncId` TEXT)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `dateIso` TEXT NOT NULL, `title` TEXT NOT NULL, `startedAtEpochMillis` INTEGER NOT NULL, `endedAtEpochMillis` INTEGER, `durationMinutes` INTEGER, `notes` TEXT NOT NULL, `externalSource` TEXT, `externalSyncId` TEXT, `workoutType` TEXT NOT NULL, `distanceKm` REAL)",
         "fields": [
           {
             "fieldPath": "id",
@@ -607,6 +613,17 @@
             "fieldPath": "externalSyncId",
             "columnName": "externalSyncId",
             "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "workoutType",
+            "columnName": "workoutType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "distanceKm",
+            "columnName": "distanceKm",
+            "affinity": "REAL"
           }
         ],
         "primaryKey": {
@@ -1399,7 +1416,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '3dba9ed0c8231b7d7382cb3f1d814178')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '354ccaa36c16e8b4d302e35ccd4aacdd')"
     ]
   }
 }

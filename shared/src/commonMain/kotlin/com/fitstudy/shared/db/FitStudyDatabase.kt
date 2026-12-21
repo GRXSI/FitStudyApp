@@ -150,7 +150,8 @@ data class ExerciseEntity(
     val primaryMuscle: String,
     val equipment: String,
     val instructions: String,
-    val isCustom: Boolean = false
+    val isCustom: Boolean = false,
+    val isFavorite: Boolean = false
 )
 
 @Entity(
@@ -169,7 +170,9 @@ data class WorkoutSessionEntity(
     val durationMinutes: Int? = null,
     val notes: String = "",
     val externalSource: String? = null,
-    val externalSyncId: String? = null
+    val externalSyncId: String? = null,
+    val workoutType: String = "STRENGTH",
+    val distanceKm: Double? = null
 )
 
 @Entity(
@@ -542,6 +545,12 @@ interface ExerciseDao {
     @Query("SELECT * FROM exercises ORDER BY name ASC")
     suspend fun getAll(): List<ExerciseEntity>
 
+    @Query("SELECT * FROM exercises WHERE isFavorite = 1 ORDER BY name ASC")
+    suspend fun getFavorites(): List<ExerciseEntity>
+
+    @Query("UPDATE exercises SET isFavorite = :isFavorite WHERE id = :exerciseId")
+    suspend fun updateFavorite(exerciseId: Long, isFavorite: Boolean): Int
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(exercise: ExerciseEntity): Long
 
@@ -570,11 +579,24 @@ interface ExerciseDao {
 
 @Dao
 interface WorkoutDao {
+    @Query("SELECT * FROM workout_sessions WHERE id = :sessionId")
+    suspend fun getSessionById(sessionId: Long): WorkoutSessionEntity?
+
     @Query("SELECT * FROM workout_sessions WHERE dateIso = :dateIso ORDER BY startedAtEpochMillis DESC")
     suspend fun sessionsForDate(dateIso: String): List<WorkoutSessionEntity>
 
     @Query("SELECT * FROM workout_sets WHERE sessionId = :sessionId ORDER BY setOrder ASC")
     suspend fun setsForSession(sessionId: Long): List<WorkoutSetEntity>
+
+    @Query(
+        """
+        SELECT ws.* FROM workout_sets ws
+        INNER JOIN workout_sessions s ON s.id = ws.sessionId
+        WHERE ws.exerciseId = :exerciseId AND ws.isWarmup = 0 AND ws.completed = 1
+        ORDER BY s.startedAtEpochMillis ASC, ws.setOrder ASC
+        """
+    )
+    suspend fun completedWorkingSetsForExercise(exerciseId: Long): List<WorkoutSetEntity>
 
     @Insert
     suspend fun insertSession(session: WorkoutSessionEntity): Long
@@ -584,6 +606,21 @@ interface WorkoutDao {
 
     @Insert
     suspend fun insertSet(set: WorkoutSetEntity): Long
+
+    @Insert
+    suspend fun insertSets(sets: List<WorkoutSetEntity>): List<Long>
+
+    @Transaction
+    suspend fun insertSessionWithSets(
+        session: WorkoutSessionEntity,
+        sets: List<WorkoutSetEntity>
+    ): Long {
+        val sessionId = insertSession(session)
+        if (sets.isNotEmpty()) {
+            insertSets(sets.map { it.copy(sessionId = sessionId) })
+        }
+        return sessionId
+    }
 }
 
 @Dao

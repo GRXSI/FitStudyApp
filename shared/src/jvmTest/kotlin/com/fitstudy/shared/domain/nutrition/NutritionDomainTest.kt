@@ -61,6 +61,15 @@ class NutritionDomainTest {
         assertEquals(345, multilineEnergy.kcal)
         assertEquals(4.8, multilineEnergy.fatGrams!!, 1e-6)
 
+        val wrongUnits = EuNutritionLabelParser.parse("Fett 15 %\nEiweiß 10 mg\nKohlenhydrate 25 %")
+        assertNull(wrongUnits.fatGrams)
+        assertNull(wrongUnits.proteinGrams)
+        assertNull(wrongUnits.carbsGrams)
+
+        val validIntegerAndDecimal = EuNutritionLabelParser.parse("Fett 15 g\nEiweiß 10,5g")
+        assertEquals(15.0, validIntegerAndDecimal.fatGrams!!, 1e-6)
+        assertEquals(10.5, validIntegerAndDecimal.proteinGrams!!, 1e-6)
+
         val garbage = EuNutritionLabelParser.parse("### ??? !!! nicht lesbar 12345 xyz")
         assertEquals(ParsedNutritionPer100(null, null, null, null), garbage)
         assertEquals(ParsedNutritionPer100(null, null, null, null), EuNutritionLabelParser.parse("   \n  "))

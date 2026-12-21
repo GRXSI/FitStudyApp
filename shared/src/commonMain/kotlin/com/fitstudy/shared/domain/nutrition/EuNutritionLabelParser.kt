@@ -43,15 +43,15 @@ object EuNutritionLabelParser {
     )
 
     private val PROTEIN_REGEX = Regex(
-        pattern = """$LEFT_BOUNDARY(?:eiweiß|eiweiss|proteine?)$RIGHT_BOUNDARY$VALUE_SEPARATOR(\d+(?:[.,]\d+)?)$OTHER_UNIT_LOOKAHEAD(?:\s*g$RIGHT_BOUNDARY)?""",
+        pattern = """$LEFT_BOUNDARY(?:eiweiß|eiweiss|proteine?)$RIGHT_BOUNDARY$VALUE_SEPARATOR(\d+(?:[.,]\d+)?)(?![.,\d])$OTHER_UNIT_LOOKAHEAD(?:\s*g$RIGHT_BOUNDARY)?""",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val CARBS_REGEX = Regex(
-        pattern = """${LEFT_BOUNDARY}kohlenhydrate?$RIGHT_BOUNDARY$VALUE_SEPARATOR(\d+(?:[.,]\d+)?)$OTHER_UNIT_LOOKAHEAD(?:\s*g$RIGHT_BOUNDARY)?""",
+        pattern = """${LEFT_BOUNDARY}kohlenhydrate?$RIGHT_BOUNDARY$VALUE_SEPARATOR(\d+(?:[.,]\d+)?)(?![.,\d])$OTHER_UNIT_LOOKAHEAD(?:\s*g$RIGHT_BOUNDARY)?""",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val FAT_REGEX = Regex(
-        pattern = """${LEFT_BOUNDARY}fett$RIGHT_BOUNDARY$VALUE_SEPARATOR(\d+(?:[.,]\d+)?)$OTHER_UNIT_LOOKAHEAD(?:\s*g$RIGHT_BOUNDARY)?""",
+        pattern = """${LEFT_BOUNDARY}fett$RIGHT_BOUNDARY$VALUE_SEPARATOR(\d+(?:[.,]\d+)?)(?![.,\d])$OTHER_UNIT_LOOKAHEAD(?:\s*g$RIGHT_BOUNDARY)?""",
         options = setOf(RegexOption.IGNORE_CASE)
     )
 

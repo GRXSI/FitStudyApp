@@ -33,6 +33,7 @@ kotlin {
             implementation(libs.koin.android)
             implementation(libs.mlkit.barcode.scanning)
             implementation(libs.mlkit.text.recognition)
+            implementation(libs.mlkit.pose.detection)
             implementation(libs.androidx.work.runtime.ktx)
             implementation(libs.androidx.camera.core)
             implementation(libs.androidx.camera.camera2)
@@ -73,8 +74,8 @@ android {
         applicationId = "com.fitstudy.app"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     compileOptions {

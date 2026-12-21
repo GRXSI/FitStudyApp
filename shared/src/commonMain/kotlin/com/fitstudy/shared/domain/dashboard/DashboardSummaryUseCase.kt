@@ -107,7 +107,7 @@ class DashboardSummaryUseCase(
             targetHoursPerNight = sleepTargetHours
         )
         val nextExam = studyRepository.listUpcomingExams(today).firstOrNull()
-        val latestRecovery = workoutRepository.recoveryChecksForDate(today).lastOrNull()
+        val latestRecovery = workoutRepository.recoveryChecksForDate(today).firstOrNull()
 
         val workoutDates = db.workoutDao()
             .distinctDatesUpTo(todayIso)

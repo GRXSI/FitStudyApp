@@ -59,6 +59,7 @@ import com.fitstudy.shared.domain.profile.Sex
 import com.fitstudy.shared.domain.profile.UserProfile
 import com.fitstudy.shared.domain.security.AppLockMode
 import kotlinx.datetime.LocalDate
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -230,7 +231,7 @@ fun ProfileBodyScreen(
                             sleepInputError = "Schlafdauer muss zwischen 0 und 24 Std. liegen."
                         else -> {
                             sleepInputError = null
-                            val mins = (hours * 60.0).toInt().coerceIn(0, 24 * 60)
+                            val mins = (hours * 60.0).roundToInt().coerceIn(0, 24 * 60)
                             onSetNightSleep(date, mins)
                         }
                     }

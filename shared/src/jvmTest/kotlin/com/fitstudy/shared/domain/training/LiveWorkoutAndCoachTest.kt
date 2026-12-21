@@ -187,4 +187,27 @@ class LiveWorkoutAndCoachTest {
         assertEquals(CoachPriority.PR_READY, prReadyAdvice.priority)
         assertEquals(CoachQuickAction.START_WORKOUT, prReadyAdvice.quickAction)
     }
+
+    @Test
+    fun dashboardSummary_usesLatestRecoveryCheckOfTheDayForSmartCoach() = runTest {
+        val db = createInMemoryDb()
+        try {
+            val clock = MutableClock(1_700_000_000_000L, LocalDate(2026, 12, 21))
+            val workoutRepo = WorkoutRepository(db, clock)
+            val sleepRepo = com.fitstudy.shared.domain.body.BodyAndSleepRepository(db, clock)
+            sleepRepo.setNightSleep(clock.today(), 480) // 8h sleep -> no sleep debt
+
+            // Morning recovery check: stressed & tired
+            workoutRepo.saveRecoveryCheck(clock.today(), soreness = 5, stress = 5, energy = 1)
+            // Afternoon updated check: refreshed & energized
+            clock.nowMillis += 4 * 3_600_000L
+            workoutRepo.saveRecoveryCheck(clock.today(), soreness = 1, stress = 1, energy = 5)
+
+            val summary = DashboardSummaryUseCase(db, clock).loadToday(clock.today())
+            val advice = assertNotNull(summary.coachAdvice)
+            assertEquals(CoachPriority.PR_READY, advice.priority)
+        } finally {
+            db.close()
+        }
+    }
 }

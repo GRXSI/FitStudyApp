@@ -81,6 +81,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.minus
+import kotlin.math.roundToInt
 
 enum class OverviewPeriod(val labelDe: String, val days: Int) {
     WEEK("7 Tage", 7),
@@ -647,6 +648,7 @@ class FitStudyRootStateHolder(
         } catch (_: Exception) {
             emptyList()
         }
+        if (_state.value.onlineFoodSearchQuery != query) return
         _state.update {
             it.copy(
                 isSearchingOnline = false,
@@ -752,7 +754,7 @@ class FitStudyRootStateHolder(
                     amount = servings,
                     unit = CanonicalUnit.PIECE.name,
                     gramsResolved = 0.0,
-                    kcal = (per.kcal * servings).toInt().coerceAtLeast(0),
+                    kcal = (per.kcal * servings).roundToInt().coerceAtLeast(0),
                     proteinG = per.proteinGrams * servings,
                     carbsG = per.carbsGrams * servings,
                     fatG = per.fatGrams * servings,
@@ -838,16 +840,22 @@ class FitStudyRootStateHolder(
         }
         val found = openFoodFactsClient.fetchByBarcode(clean)
         if (found != null) {
+            val foundText = "Gefunden: ${found.name} (${found.kcalPer100g} kcal/100g) · ${found.sourceAttribution}"
             _state.update {
                 it.copy(
-                    barcodeStatus = "Gefunden: ${found.name} (${found.kcalPer100g} kcal/100g) · ${found.sourceAttribution}",
+                    barcodeStatus = foundText,
+                    statusMessage = foundText,
                     foodSearchQuery = found.name,
                     foodSearchResults = listOf(found)
                 )
             }
         } else {
+            val missingText = "Kein Produkt zu Barcode '$clean' gefunden (offline oder unbekannt)."
             _state.update {
-                it.copy(barcodeStatus = "Kein Produkt zu Barcode '$clean' gefunden (offline oder unbekannt).")
+                it.copy(
+                    barcodeStatus = missingText,
+                    statusMessage = missingText
+                )
             }
         }
         return found
@@ -891,10 +899,12 @@ class FitStudyRootStateHolder(
             }
             return
         }
+        val parsedText = "Etikett ausgelesen: ${parsed.kcal ?: "?"} kcal, E ${parsed.proteinGrams ?: "?"} g, KH ${parsed.carbsGrams ?: "?"} g, F ${parsed.fatGrams ?: "?"} g"
         _state.update {
             it.copy(
                 lastParsedLabel = parsed,
-                barcodeStatus = "Etikett ausgelesen: ${parsed.kcal ?: "?"} kcal, E ${parsed.proteinGrams ?: "?"} g, KH ${parsed.carbsGrams ?: "?"} g, F ${parsed.fatGrams ?: "?"} g"
+                barcodeStatus = parsedText,
+                statusMessage = parsedText
             )
         }
     }
@@ -1644,7 +1654,8 @@ class FitStudyRootStateHolder(
             bodyAndSleepRepository.setNightSleep(date, durationMinutes)
             refreshProfileBody()
             refreshDashboard()
-            _state.update { it.copy(statusMessage = "Nachtschlaf für ${date} gespeichert (überschrieben).") }
+            val d = "${date.dayOfMonth.toString().padStart(2, '0')}.${date.monthNumber.toString().padStart(2, '0')}.${date.year}"
+            _state.update { it.copy(statusMessage = "Nachtschlaf für $d gespeichert.") }
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {

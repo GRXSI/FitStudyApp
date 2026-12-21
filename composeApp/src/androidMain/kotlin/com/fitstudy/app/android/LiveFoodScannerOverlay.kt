@@ -101,6 +101,7 @@ fun LiveFoodScannerOverlay(
 
     DisposableEffect(lifecycleOwner, mode) {
         hasDeliveredBarcode.set(false)
+        val isDisposed = AtomicBoolean(false)
         statusText = if (mode == LiveScannerMode.BARCODE) {
             "Halte den Barcode ruhig in den Rahmen"
         } else {
@@ -112,8 +113,13 @@ fun LiveFoodScannerOverlay(
 
         cameraProviderFuture.addListener(
             {
+                if (isDisposed.get()) return@addListener
                 runCatching {
                     val provider = cameraProviderFuture.get()
+                    if (isDisposed.get()) {
+                        provider.unbindAll()
+                        return@addListener
+                    }
                     boundProvider = provider
                     val preview = Preview.Builder().build().also {
                         it.surfaceProvider = previewView.surfaceProvider
@@ -125,24 +131,31 @@ fun LiveFoodScannerOverlay(
                             .build()
                         analysis.setAnalyzer(analysisExecutor) { imageProxy ->
                             val mediaImage = imageProxy.image
-                            if (mediaImage == null || hasDeliveredBarcode.get()) {
+                            if (mediaImage == null || isDisposed.get() || hasDeliveredBarcode.get()) {
                                 imageProxy.close()
                                 return@setAnalyzer
                             }
-                            val inputImage = InputImage.fromMediaImage(
-                                mediaImage,
-                                imageProxy.imageInfo.rotationDegrees
-                            )
-                            barcodeScanner.process(inputImage)
-                                .addOnSuccessListener { barcodes ->
-                                    val code = barcodes.firstNotNullOfOrNull { it.rawValue?.trim()?.takeIf(String::isNotEmpty) }
-                                    val now = System.currentTimeMillis()
-                                    if (code != null && now - lastDetectedAt.get() > 1_200L && hasDeliveredBarcode.compareAndSet(false, true)) {
-                                        lastDetectedAt.set(now)
-                                        mainExecutor.execute { onBarcodeDetected(code) }
+                            try {
+                                val inputImage = InputImage.fromMediaImage(
+                                    mediaImage,
+                                    imageProxy.imageInfo.rotationDegrees
+                                )
+                                barcodeScanner.process(inputImage)
+                                    .addOnSuccessListener { barcodes ->
+                                        if (isDisposed.get()) return@addOnSuccessListener
+                                        val code = barcodes.firstNotNullOfOrNull { it.rawValue?.trim()?.takeIf(String::isNotEmpty) }
+                                        val now = System.currentTimeMillis()
+                                        if (code != null && now - lastDetectedAt.get() > 1_200L && hasDeliveredBarcode.compareAndSet(false, true)) {
+                                            lastDetectedAt.set(now)
+                                            mainExecutor.execute {
+                                                if (!isDisposed.get()) onBarcodeDetected(code)
+                                            }
+                                        }
                                     }
-                                }
-                                .addOnCompleteListener { imageProxy.close() }
+                                    .addOnCompleteListener { imageProxy.close() }
+                            } catch (_: Throwable) {
+                                imageProxy.close()
+                            }
                         }
                         provider.bindToLifecycle(
                             lifecycleOwner,
@@ -159,13 +172,16 @@ fun LiveFoodScannerOverlay(
                         )
                     }
                 }.onFailure { err ->
-                    statusText = "Kamera konnte nicht gestartet werden: ${err.localizedMessage ?: "Unbekannt"}"
+                    if (!isDisposed.get()) {
+                        statusText = "Kamera konnte nicht gestartet werden: ${err.localizedMessage ?: "Unbekannt"}"
+                    }
                 }
             },
             mainExecutor
         )
 
         onDispose {
+            isDisposed.set(true)
             runCatching { boundProvider?.unbindAll() }
         }
     }

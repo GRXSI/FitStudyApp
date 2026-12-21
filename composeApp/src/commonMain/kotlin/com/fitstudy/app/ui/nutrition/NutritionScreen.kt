@@ -32,6 +32,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,6 +102,16 @@ fun NutritionScreen(
     var searchInput by remember { mutableStateOf(uiState.foodSearchQuery) }
     var onlineInput by remember { mutableStateOf(uiState.onlineFoodSearchQuery) }
     var barcodeInput by remember { mutableStateOf("") }
+
+    LaunchedEffect(uiState.foodSearchQuery) {
+        searchInput = uiState.foodSearchQuery
+    }
+    LaunchedEffect(uiState.barcodeStatus) {
+        if (uiState.barcodeStatus != null) {
+            activeSection = NutritionSection.DIARY
+            searchSource = FoodSearchSource.OFFLINE
+        }
+    }
 
     var logSheetFood by remember { mutableStateOf<Pair<FoodItemEntity, Boolean>?>(null) }
     var pantrySheetFood by remember { mutableStateOf<FoodItemEntity?>(null) }

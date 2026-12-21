@@ -89,6 +89,7 @@ fun TrainingScreen(
     var repsInput by remember { mutableStateOf("8") }
     var sessionTitle by remember { mutableStateOf("") }
     var distanceInput by remember { mutableStateOf("") }
+    var distanceInputError by remember { mutableStateOf<String?>(null) }
     var setInputError by remember { mutableStateOf<String?>(null) }
     var showManualLogSheet by remember { mutableStateOf(false) }
     var showDiscardDialog by remember { mutableStateOf(false) }
@@ -274,12 +275,18 @@ fun TrainingScreen(
                 if (activeWorkout.workoutType == WorkoutType.ENDURANCE_MANUAL) {
                     OutlinedTextField(
                         value = distanceInput,
-                        onValueChange = { distanceInput = it },
+                        onValueChange = {
+                            distanceInput = it
+                            distanceInputError = null
+                        },
                         label = { Text("Distanz (km, optional)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    distanceInputError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                    }
                 }
 
                 Row(
@@ -301,8 +308,18 @@ fun TrainingScreen(
                     }
                     Button(
                         onClick = {
-                            val dist = parseDoubleDe(distanceInput)?.takeIf { it >= 0.0 }
-                            onFinishLiveWorkout(sessionTitle.ifBlank { null }, dist, "")
+                            val isEndurance = activeWorkout.workoutType == WorkoutType.ENDURANCE_MANUAL
+                            val parsedDist = if (isEndurance && distanceInput.isNotBlank()) {
+                                parseDoubleDe(distanceInput)?.takeIf { it >= 0.0 }
+                            } else {
+                                null
+                            }
+                            if (isEndurance && distanceInput.isNotBlank() && parsedDist == null) {
+                                distanceInputError = "Bitte eine gültige Distanz (>= 0 km) eingeben."
+                                return@Button
+                            }
+                            distanceInputError = null
+                            onFinishLiveWorkout(sessionTitle.ifBlank { null }, parsedDist, "")
                             sessionTitle = ""
                             distanceInput = ""
                         },

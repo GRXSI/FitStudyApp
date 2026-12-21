@@ -63,9 +63,9 @@ class AndroidTimerServiceAdapter(
     override suspend fun cancelTimer(kind: TimerKind) {
         val intent = WorkoutPomodoroForegroundService.buildCancelIntent(context, kind)
         try {
-            context.stopService(intent)
-        } catch (_: SecurityException) {
-            // Ignore if component cannot be stopped externally.
+            context.startService(intent)
+        } catch (_: IllegalStateException) {
+            // Service may not be running or background start is restricted.
         }
         NotificationManagerCompat.from(context).cancel(WorkoutPomodoroForegroundService.NOTIFICATION_ID)
     }
@@ -75,6 +75,7 @@ class WorkoutPomodoroForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var countdownJob: Job? = null
+    private var activeCountdownState: ActiveTimerState? = null
     private var activeWorkoutLiveTitle: String? = null
     private var activeWorkoutChronometerBaseMillis: Long = 0L
     private var activeWorkoutPaused: Boolean = false
@@ -104,9 +105,21 @@ class WorkoutPomodoroForegroundService : Service() {
                     chronometerBaseEpochMillis = baseMillis,
                     isPaused = paused
                 )
-                if (countdownJob == null) {
+                val runningCountdown = activeCountdownState
+                if (countdownJob == null || runningCountdown == null) {
                     startForegroundWithNotification(notification, WORKOUT_LIVE_NOTIFICATION_ID)
                 } else {
+                    // Always satisfy startForegroundService() contract on API 26-30+ even when countdown is already active.
+                    val remaining = TimerEngine.remainingSeconds(runningCountdown, System.currentTimeMillis())
+                    startForegroundWithNotification(
+                        buildOngoingNotification(
+                            context = this,
+                            kind = runningCountdown.kind,
+                            label = runningCountdown.label,
+                            remainingSeconds = remaining
+                        ),
+                        NOTIFICATION_ID
+                    )
                     updateNotification(WORKOUT_LIVE_NOTIFICATION_ID, notification)
                 }
                 return START_REDELIVER_INTENT
@@ -125,6 +138,7 @@ class WorkoutPomodoroForegroundService : Service() {
             ACTION_PAUSE -> {
                 countdownJob?.cancel()
                 countdownJob = null
+                activeCountdownState = null
                 val workoutTitle = activeWorkoutLiveTitle
                 if (workoutTitle != null) {
                     NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID)
@@ -147,6 +161,7 @@ class WorkoutPomodoroForegroundService : Service() {
             ACTION_CANCEL -> {
                 countdownJob?.cancel()
                 countdownJob = null
+                activeCountdownState = null
                 NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID)
                 val workoutTitle = activeWorkoutLiveTitle
                 if (workoutTitle != null) {
@@ -186,6 +201,7 @@ class WorkoutPomodoroForegroundService : Service() {
                     pausedRemainingSeconds = null,
                     label = label
                 )
+                activeCountdownState = timerState
 
                 val initialRemaining = TimerEngine.remainingSeconds(timerState, System.currentTimeMillis())
                 startForegroundWithNotification(
@@ -221,6 +237,7 @@ class WorkoutPomodoroForegroundService : Service() {
                 notifyCompletion(state.kind, state.label)
                 triggerCompletionVibration()
                 countdownJob = null
+                activeCountdownState = null
                 val workoutTitle = activeWorkoutLiveTitle
                 if (workoutTitle != null) {
                     NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID)

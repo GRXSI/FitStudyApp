@@ -53,6 +53,7 @@ import com.google.mlkit.vision.pose.PoseDetection
 import com.google.mlkit.vision.pose.PoseLandmark
 import com.google.mlkit.vision.pose.defaults.PoseDetectorOptions
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 private data class SkeletonOverlayData(
     val points: List<Pair<Float, Float>>,
@@ -89,6 +90,7 @@ fun PoseCameraCounterOverlay(
     }
 
     DisposableEffect(lifecycleOwner, exercise, lensFacing) {
+        val isDisposed = AtomicBoolean(false)
         val mainExecutor = ContextCompat.getMainExecutor(context)
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
         var boundProvider: ProcessCameraProvider? = null
@@ -96,15 +98,22 @@ fun PoseCameraCounterOverlay(
 
         cameraProviderFuture.addListener(
             {
+                if (isDisposed.get()) return@addListener
                 runCatching {
                     val provider = cameraProviderFuture.get()
+                    if (isDisposed.get()) {
+                        provider.unbindAll()
+                        return@addListener
+                    }
                     boundProvider = provider
                     val preferredSelector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
-                    val selector = if (provider.hasCamera(preferredSelector)) {
+                    val hasPreferred = provider.hasCamera(preferredSelector)
+                    val selector = if (hasPreferred) {
                         preferredSelector
                     } else {
                         CameraSelector.DEFAULT_BACK_CAMERA
                     }
+                    val actualMirrored = hasPreferred && lensFacing == CameraSelector.LENS_FACING_FRONT
                     val preview = Preview.Builder().build().also {
                         it.surfaceProvider = previewView.surfaceProvider
                     }
@@ -113,32 +122,38 @@ fun PoseCameraCounterOverlay(
                         .build()
                     analysis.setAnalyzer(analysisExecutor) { imageProxy ->
                         val mediaImage = imageProxy.image
-                        if (mediaImage == null) {
+                        if (mediaImage == null || isDisposed.get()) {
                             imageProxy.close()
                             return@setAnalyzer
                         }
-                        val rotation = imageProxy.imageInfo.rotationDegrees
-                        val uprightWidth = if (rotation == 90 || rotation == 270) imageProxy.height else imageProxy.width
-                        val uprightHeight = if (rotation == 90 || rotation == 270) imageProxy.width else imageProxy.height
-                        val inputImage = InputImage.fromMediaImage(mediaImage, rotation)
-                        val mirrored = lensFacing == CameraSelector.LENS_FACING_FRONT
+                        try {
+                            val rotation = imageProxy.imageInfo.rotationDegrees
+                            val uprightWidth = if (rotation == 90 || rotation == 270) imageProxy.height else imageProxy.width
+                            val uprightHeight = if (rotation == 90 || rotation == 270) imageProxy.width else imageProxy.height
+                            val inputImage = InputImage.fromMediaImage(mediaImage, rotation)
 
-                        poseDetector.process(inputImage)
-                            .addOnSuccessListener { pose ->
-                                val frame = extractBestSideFrame(pose)
-                                val nextState = activeCounter.processFrame(frame)
-                                val overlay = buildSkeletonOverlay(
-                                    pose = pose,
-                                    width = uprightWidth.coerceAtLeast(1),
-                                    height = uprightHeight.coerceAtLeast(1),
-                                    mirrored = mirrored
-                                )
-                                mainExecutor.execute {
-                                    counterState = nextState
-                                    skeleton = overlay
+                            poseDetector.process(inputImage)
+                                .addOnSuccessListener { pose ->
+                                    if (isDisposed.get()) return@addOnSuccessListener
+                                    val frame = extractBestSideFrame(pose)
+                                    val nextState = activeCounter.processFrame(frame)
+                                    val overlay = buildSkeletonOverlay(
+                                        pose = pose,
+                                        width = uprightWidth.coerceAtLeast(1),
+                                        height = uprightHeight.coerceAtLeast(1),
+                                        mirrored = actualMirrored
+                                    )
+                                    mainExecutor.execute {
+                                        if (!isDisposed.get()) {
+                                            counterState = nextState
+                                            skeleton = overlay
+                                        }
+                                    }
                                 }
-                            }
-                            .addOnCompleteListener { imageProxy.close() }
+                                .addOnCompleteListener { imageProxy.close() }
+                        } catch (_: Throwable) {
+                            imageProxy.close()
+                        }
                     }
                     provider.unbindAll()
                     provider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
@@ -148,6 +163,7 @@ fun PoseCameraCounterOverlay(
         )
 
         onDispose {
+            isDisposed.set(true)
             runCatching { boundProvider?.unbindAll() }
         }
     }

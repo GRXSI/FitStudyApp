@@ -1,0 +1,808 @@
+package com.fitstudy.shared.db
+
+import androidx.room.ConstructedBy
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Delete
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.RoomDatabase
+import androidx.room.RoomDatabaseConstructor
+import androidx.room.Update
+import androidx.room.useReaderConnection
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.execSQL
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+
+// --- Entities ---
+
+@Entity(tableName = "user_profile")
+data class UserProfileEntity(
+    @PrimaryKey val id: Int = 1,
+    val birthDateIso: String,
+    val sex: String,
+    val heightCm: Double,
+    val weightKg: Double,
+    val activityLevel: String,
+    val goal: String,
+    val weeklyTrainingTarget: Int,
+    val sleepTargetHours: Double,
+    val lockMode: String = "OFF"
+)
+
+@Entity(
+    tableName = "food_items",
+    indices = [
+        Index(value = ["canonicalId"], unique = true),
+        Index(value = ["barcode"])
+    ]
+)
+data class FoodItemEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val canonicalId: String? = null,
+    val barcode: String? = null,
+    val name: String,
+    val kcalPer100g: Int,
+    val proteinPer100g: Double,
+    val carbsPer100g: Double,
+    val fatPer100g: Double,
+    val gramsPerPiece: Double? = null,
+    val densityGPerMl: Double = 1.0,
+    val sourceAttribution: String
+)
+
+@Entity(
+    tableName = "meal_logs",
+    indices = [
+        Index(value = ["dateIso"]),
+        Index(value = ["foodItemId"]),
+        Index(value = ["recipeId"])
+    ]
+)
+data class MealLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val dateIso: String,
+    val mealSlot: String,
+    val foodItemId: Long? = null,
+    val recipeId: Long? = null,
+    val displayName: String,
+    val amount: Double,
+    val unit: String,
+    val gramsResolved: Double,
+    val kcal: Int,
+    val proteinG: Double,
+    val carbsG: Double,
+    val fatG: Double,
+    val loggedAtEpochMillis: Long
+)
+
+@Entity(tableName = "recipes")
+data class RecipeEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val servings: Int = 1,
+    val notes: String = "",
+    val createdAtEpochMillis: Long
+)
+
+@Entity(
+    tableName = "recipe_ingredients",
+    foreignKeys = [
+        ForeignKey(
+            entity = RecipeEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["recipeId"],
+            onDelete = ForeignKey.CASCADE
+        ),
+        ForeignKey(
+            entity = FoodItemEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["foodItemId"],
+            onDelete = ForeignKey.RESTRICT
+        )
+    ],
+    indices = [
+        Index(value = ["recipeId"]),
+        Index(value = ["foodItemId"])
+    ]
+)
+data class RecipeIngredientEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val recipeId: Long,
+    val foodItemId: Long,
+    val amount: Double,
+    val unit: String,
+    val gramsResolved: Double
+)
+
+@Entity(
+    tableName = "water_logs",
+    indices = [Index(value = ["dateIso"])]
+)
+data class WaterLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val dateIso: String,
+    val amountMl: Int,
+    val loggedAtEpochMillis: Long
+)
+
+@Entity(
+    tableName = "exercises",
+    indices = [
+        Index(value = ["canonicalId"], unique = true),
+        Index(value = ["category"])
+    ]
+)
+data class ExerciseEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val canonicalId: String? = null,
+    val name: String,
+    val category: String,
+    val primaryMuscle: String,
+    val equipment: String,
+    val instructions: String,
+    val isCustom: Boolean = false
+)
+
+@Entity(
+    tableName = "workout_sessions",
+    indices = [
+        Index(value = ["dateIso"]),
+        Index(value = ["externalSource", "externalSyncId"])
+    ]
+)
+data class WorkoutSessionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val dateIso: String,
+    val title: String,
+    val startedAtEpochMillis: Long,
+    val endedAtEpochMillis: Long? = null,
+    val durationMinutes: Int? = null,
+    val notes: String = "",
+    val externalSource: String? = null,
+    val externalSyncId: String? = null
+)
+
+@Entity(
+    tableName = "workout_sets",
+    foreignKeys = [
+        ForeignKey(
+            entity = WorkoutSessionEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["sessionId"],
+            onDelete = ForeignKey.CASCADE
+        ),
+        ForeignKey(
+            entity = ExerciseEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["exerciseId"],
+            onDelete = ForeignKey.RESTRICT
+        )
+    ],
+    indices = [
+        Index(value = ["sessionId"]),
+        Index(value = ["exerciseId"])
+    ]
+)
+data class WorkoutSetEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val sessionId: Long,
+    val exerciseId: Long,
+    val setOrder: Int,
+    val weightKg: Double? = null,
+    val reps: Int? = null,
+    val distanceKm: Double? = null,
+    val durationSeconds: Int? = null,
+    val rpe: Double? = null,
+    val isWarmup: Boolean = false,
+    val completed: Boolean = true
+)
+
+@Entity(
+    tableName = "recovery_checks",
+    indices = [Index(value = ["dateIso"])]
+)
+data class RecoveryCheckEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val dateIso: String,
+    val soreness: Int,
+    val energy: Int,
+    val stress: Int,
+    val sleepQuality: Int,
+    val notes: String = "",
+    val createdAtEpochMillis: Long
+)
+
+@Entity(
+    tableName = "body_measurements",
+    indices = [
+        Index(value = ["dateIso"]),
+        Index(value = ["externalSource", "externalSyncId"])
+    ]
+)
+data class BodyMeasurementEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val dateIso: String,
+    val weightKg: Double? = null,
+    val bodyFatPercent: Double? = null,
+    val waistCm: Double? = null,
+    val chestCm: Double? = null,
+    val armCm: Double? = null,
+    val thighCm: Double? = null,
+    val notes: String = "",
+    val externalSource: String? = null,
+    val externalSyncId: String? = null
+)
+
+@Entity(
+    tableName = "progress_photos",
+    indices = [Index(value = ["dateIso"])]
+)
+data class ProgressPhotoEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val dateIso: String,
+    val relativePath: String,
+    val pose: String = "FRONT",
+    val notes: String = "",
+    val createdAtEpochMillis: Long
+)
+
+@Entity(
+    tableName = "sleep_entries",
+    indices = [
+        Index(value = ["dateIso"]),
+        Index(value = ["externalSource", "externalSyncId"])
+    ]
+)
+data class SleepEntryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val dateIso: String,
+    val durationMinutes: Int,
+    val source: String = "MANUAL",
+    val externalSource: String? = null,
+    val externalSyncId: String? = null
+)
+
+@Entity(
+    tableName = "study_folders",
+    indices = [Index(value = ["parentFolderId"])]
+)
+data class StudyFolderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val parentFolderId: Long? = null,
+    val name: String,
+    val sortOrder: Int = 0,
+    val createdAtEpochMillis: Long
+)
+
+@Entity(
+    tableName = "study_notes",
+    foreignKeys = [
+        ForeignKey(
+            entity = StudyFolderEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["folderId"],
+            onDelete = ForeignKey.SET_NULL
+        )
+    ],
+    indices = [Index(value = ["folderId"])]
+)
+data class StudyNoteEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val folderId: Long? = null,
+    val title: String,
+    val contentMarkdown: String,
+    val attachmentPath: String? = null,
+    val updatedAtEpochMillis: Long,
+    val createdAtEpochMillis: Long
+)
+
+@Entity(
+    tableName = "study_tags",
+    indices = [Index(value = ["name"], unique = true)]
+)
+data class StudyTagEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String
+)
+
+@Entity(
+    tableName = "study_sessions",
+    indices = [Index(value = ["dateIso"])]
+)
+data class StudySessionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val dateIso: String,
+    val folderId: Long? = null,
+    val noteId: Long? = null,
+    val subject: String,
+    val focusMinutes: Int,
+    val startedAtEpochMillis: Long,
+    val endedAtEpochMillis: Long? = null,
+    val completed: Boolean = true
+)
+
+@Entity(
+    tableName = "exam_countdowns",
+    indices = [Index(value = ["examDateIso"])]
+)
+data class ExamCountdownEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val subject: String,
+    val examDateIso: String,
+    val targetStudyHours: Double? = null,
+    val notes: String = ""
+)
+
+@Entity(tableName = "active_timers")
+data class ActiveTimerEntity(
+    @PrimaryKey val id: String,
+    val kind: String,
+    val label: String,
+    val durationSeconds: Int,
+    val targetEndEpochMillis: Long,
+    val pausedRemainingSeconds: Int? = null,
+    val isRunning: Boolean,
+    val startedAtEpochMillis: Long
+)
+
+// --- Search ---
+
+data class SearchResult(
+    val entityType: String,
+    val entityId: Long,
+    val title: String,
+    val rank: Double
+)
+
+class SearchDao(private val database: FitStudyDatabase) {
+    suspend fun search(query: String, limit: Int = 50): List<SearchResult> {
+        val ftsQuery = buildFtsPrefixQuery(query) ?: return emptyList()
+        return database.useReaderConnection { transactor ->
+            transactor.usePrepared(
+                """
+                SELECT entity_type, entity_id, title, bm25(search_index_fts) AS rank
+                FROM search_index_fts
+                WHERE search_index_fts MATCH ?
+                ORDER BY rank ASC
+                LIMIT ?
+                """.trimIndent()
+            ) { statement ->
+                statement.bindText(1, ftsQuery)
+                statement.bindLong(2, limit.toLong())
+                buildList {
+                    while (statement.step()) {
+                        add(
+                            SearchResult(
+                                entityType = statement.getText(0),
+                                entityId = statement.getLong(1),
+                                title = statement.getText(2),
+                                rank = statement.getDouble(3)
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun buildFtsPrefixQuery(rawQuery: String): String? {
+    val tokens = buildList {
+        val current = StringBuilder()
+        for (ch in rawQuery) {
+            if (ch.isLetterOrDigit()) {
+                current.append(ch)
+            } else if (current.isNotEmpty()) {
+                add(current.toString())
+                current.clear()
+            }
+        }
+        if (current.isNotEmpty()) {
+            add(current.toString())
+        }
+    }
+    if (tokens.isEmpty()) return null
+    return tokens.joinToString(separator = " ") { "\"$it\"*" }
+}
+
+// --- DAOs ---
+
+@Dao
+interface UserProfileDao {
+    @Query("SELECT * FROM user_profile WHERE id = 1")
+    suspend fun getProfile(): UserProfileEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(profile: UserProfileEntity)
+}
+
+@Dao
+interface FoodItemDao {
+    @Query("SELECT COUNT(*) FROM food_items")
+    suspend fun count(): Int
+
+    @Query("SELECT * FROM food_items WHERE id = :id")
+    suspend fun getById(id: Long): FoodItemEntity?
+
+    @Query("SELECT * FROM food_items WHERE canonicalId = :canonicalId")
+    suspend fun getByCanonicalId(canonicalId: String): FoodItemEntity?
+
+    @Query("SELECT * FROM food_items WHERE barcode = :barcode LIMIT 1")
+    suspend fun getByBarcode(barcode: String): FoodItemEntity?
+
+    @Query("SELECT * FROM food_items ORDER BY name ASC")
+    suspend fun getAll(): List<FoodItemEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAll(items: List<FoodItemEntity>): List<Long>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: FoodItemEntity): Long
+}
+
+@Dao
+interface MealLogDao {
+    @Query("SELECT * FROM meal_logs WHERE dateIso = :dateIso ORDER BY loggedAtEpochMillis ASC")
+    suspend fun entriesForDate(dateIso: String): List<MealLogEntity>
+
+    @Insert
+    suspend fun insert(entry: MealLogEntity): Long
+
+    @Delete
+    suspend fun delete(entry: MealLogEntity)
+}
+
+@Dao
+interface RecipeDao {
+    @Query("SELECT * FROM recipes ORDER BY name ASC")
+    suspend fun getAll(): List<RecipeEntity>
+
+    @Query("SELECT * FROM recipe_ingredients WHERE recipeId = :recipeId")
+    suspend fun ingredientsForRecipe(recipeId: Long): List<RecipeIngredientEntity>
+
+    @Insert
+    suspend fun insertRecipe(recipe: RecipeEntity): Long
+
+    @Insert
+    suspend fun insertIngredients(ingredients: List<RecipeIngredientEntity>): List<Long>
+}
+
+@Dao
+interface WaterDao {
+    @Query("SELECT COALESCE(SUM(amountMl), 0) FROM water_logs WHERE dateIso = :dateIso")
+    suspend fun totalForDate(dateIso: String): Int
+
+    @Query("SELECT * FROM water_logs WHERE dateIso = :dateIso ORDER BY loggedAtEpochMillis ASC")
+    suspend fun entriesForDate(dateIso: String): List<WaterLogEntity>
+
+    @Insert
+    suspend fun insert(entry: WaterLogEntity): Long
+
+    @Delete
+    suspend fun delete(entry: WaterLogEntity)
+}
+
+@Dao
+interface ExerciseDao {
+    @Query("SELECT COUNT(*) FROM exercises")
+    suspend fun count(): Int
+
+    @Query("SELECT * FROM exercises WHERE id = :id")
+    suspend fun getById(id: Long): ExerciseEntity?
+
+    @Query("SELECT * FROM exercises WHERE category = :category ORDER BY name ASC")
+    suspend fun getByCategory(category: String): List<ExerciseEntity>
+
+    @Query("SELECT * FROM exercises ORDER BY name ASC")
+    suspend fun getAll(): List<ExerciseEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAll(exercises: List<ExerciseEntity>): List<Long>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(exercise: ExerciseEntity): Long
+}
+
+@Dao
+interface WorkoutDao {
+    @Query("SELECT * FROM workout_sessions WHERE dateIso = :dateIso ORDER BY startedAtEpochMillis DESC")
+    suspend fun sessionsForDate(dateIso: String): List<WorkoutSessionEntity>
+
+    @Query("SELECT * FROM workout_sets WHERE sessionId = :sessionId ORDER BY setOrder ASC")
+    suspend fun setsForSession(sessionId: Long): List<WorkoutSetEntity>
+
+    @Insert
+    suspend fun insertSession(session: WorkoutSessionEntity): Long
+
+    @Update
+    suspend fun updateSession(session: WorkoutSessionEntity)
+
+    @Insert
+    suspend fun insertSet(set: WorkoutSetEntity): Long
+}
+
+@Dao
+interface RecoveryDao {
+    @Query("SELECT * FROM recovery_checks WHERE dateIso = :dateIso ORDER BY createdAtEpochMillis DESC")
+    suspend fun checksForDate(dateIso: String): List<RecoveryCheckEntity>
+
+    @Insert
+    suspend fun insert(check: RecoveryCheckEntity): Long
+}
+
+@Dao
+interface BodyMeasurementDao {
+    @Query("SELECT * FROM body_measurements ORDER BY dateIso DESC")
+    suspend fun getAll(): List<BodyMeasurementEntity>
+
+    @Insert
+    suspend fun insert(measurement: BodyMeasurementEntity): Long
+}
+
+@Dao
+interface ProgressPhotoDao {
+    @Query("SELECT * FROM progress_photos ORDER BY createdAtEpochMillis DESC")
+    suspend fun getAll(): List<ProgressPhotoEntity>
+
+    @Insert
+    suspend fun insert(photo: ProgressPhotoEntity): Long
+
+    @Delete
+    suspend fun delete(photo: ProgressPhotoEntity)
+}
+
+@Dao
+interface SleepDao {
+    @Query("SELECT * FROM sleep_entries WHERE dateIso = :dateIso")
+    suspend fun entriesForDate(dateIso: String): List<SleepEntryEntity>
+
+    @Insert
+    suspend fun insert(entry: SleepEntryEntity): Long
+}
+
+@Dao
+interface StudyFolderDao {
+    @Query("SELECT * FROM study_folders ORDER BY sortOrder ASC, name ASC")
+    suspend fun getAll(): List<StudyFolderEntity>
+
+    @Insert
+    suspend fun insert(folder: StudyFolderEntity): Long
+}
+
+@Dao
+interface StudyNoteDao {
+    @Query("SELECT * FROM study_notes WHERE folderId IS :folderId ORDER BY updatedAtEpochMillis DESC")
+    suspend fun notesInFolder(folderId: Long?): List<StudyNoteEntity>
+
+    @Query("SELECT * FROM study_notes WHERE id = :id")
+    suspend fun getById(id: Long): StudyNoteEntity?
+
+    @Insert
+    suspend fun insert(note: StudyNoteEntity): Long
+
+    @Update
+    suspend fun update(note: StudyNoteEntity)
+
+    @Delete
+    suspend fun delete(note: StudyNoteEntity)
+}
+
+@Dao
+interface StudyTagDao {
+    @Query("SELECT * FROM study_tags ORDER BY name ASC")
+    suspend fun getAll(): List<StudyTagEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(tag: StudyTagEntity): Long
+}
+
+@Dao
+interface StudySessionDao {
+    @Query("SELECT * FROM study_sessions WHERE dateIso = :dateIso ORDER BY startedAtEpochMillis ASC")
+    suspend fun sessionsForDate(dateIso: String): List<StudySessionEntity>
+
+    @Insert
+    suspend fun insert(session: StudySessionEntity): Long
+}
+
+@Dao
+interface ExamCountdownDao {
+    @Query("SELECT * FROM exam_countdowns ORDER BY examDateIso ASC")
+    suspend fun getAll(): List<ExamCountdownEntity>
+
+    @Insert
+    suspend fun insert(exam: ExamCountdownEntity): Long
+}
+
+@Dao
+interface ActiveTimerDao {
+    @Query("SELECT * FROM active_timers")
+    suspend fun getAll(): List<ActiveTimerEntity>
+
+    @Query("SELECT * FROM active_timers WHERE id = :id")
+    suspend fun getById(id: String): ActiveTimerEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(timer: ActiveTimerEntity)
+
+    @Query("DELETE FROM active_timers WHERE id = :id")
+    suspend fun deleteById(id: String)
+}
+
+// --- Database ---
+
+@Database(
+    entities = [
+        UserProfileEntity::class,
+        FoodItemEntity::class,
+        MealLogEntity::class,
+        RecipeEntity::class,
+        RecipeIngredientEntity::class,
+        WaterLogEntity::class,
+        ExerciseEntity::class,
+        WorkoutSessionEntity::class,
+        WorkoutSetEntity::class,
+        RecoveryCheckEntity::class,
+        BodyMeasurementEntity::class,
+        ProgressPhotoEntity::class,
+        SleepEntryEntity::class,
+        StudyFolderEntity::class,
+        StudyNoteEntity::class,
+        StudyTagEntity::class,
+        StudySessionEntity::class,
+        ExamCountdownEntity::class,
+        ActiveTimerEntity::class
+    ],
+    version = 1,
+    exportSchema = true
+)
+@ConstructedBy(FitStudyDatabaseConstructor::class)
+abstract class FitStudyDatabase : RoomDatabase() {
+    abstract fun userProfileDao(): UserProfileDao
+    abstract fun foodDao(): FoodItemDao
+    abstract fun mealLogDao(): MealLogDao
+    abstract fun recipeDao(): RecipeDao
+    abstract fun waterDao(): WaterDao
+    abstract fun exerciseDao(): ExerciseDao
+    abstract fun workoutDao(): WorkoutDao
+    abstract fun recoveryDao(): RecoveryDao
+    abstract fun bodyMeasurementDao(): BodyMeasurementDao
+    abstract fun progressPhotoDao(): ProgressPhotoDao
+    abstract fun sleepDao(): SleepDao
+    abstract fun studyFolderDao(): StudyFolderDao
+    abstract fun studyNoteDao(): StudyNoteDao
+    abstract fun studyTagDao(): StudyTagDao
+    abstract fun studySessionDao(): StudySessionDao
+    abstract fun examCountdownDao(): ExamCountdownDao
+    abstract fun activeTimerDao(): ActiveTimerDao
+
+    fun searchDao(): SearchDao = SearchDao(this)
+
+    companion object {
+        fun ftsCallback(): Callback = object : Callback() {
+            override fun onCreate(connection: SQLiteConnection) {
+                super.onCreate(connection)
+                installFts5Schema(connection)
+            }
+
+            override fun onOpen(connection: SQLiteConnection) {
+                super.onOpen(connection)
+                installFts5Schema(connection)
+            }
+        }
+    }
+}
+
+@Suppress("KotlinNoActualForExpect")
+expect object FitStudyDatabaseConstructor : RoomDatabaseConstructor<FitStudyDatabase> {
+    override fun initialize(): FitStudyDatabase
+}
+
+fun buildFitStudyDatabase(
+    builder: RoomDatabase.Builder<FitStudyDatabase>
+): FitStudyDatabase = builder
+    .setDriver(BundledSQLiteDriver())
+    .setQueryCoroutineContext(Dispatchers.IO)
+    .addCallback(FitStudyDatabase.ftsCallback())
+    .build()
+
+internal fun installFts5Schema(connection: SQLiteConnection) {
+    connection.execSQL(
+        """
+        CREATE VIRTUAL TABLE IF NOT EXISTS search_index_fts USING fts5(
+            entity_type UNINDEXED,
+            entity_id UNINDEXED,
+            title,
+            body,
+            tokenize='unicode61'
+        )
+        """.trimIndent()
+    )
+
+    // Food item triggers
+    connection.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_food_items_ai AFTER INSERT ON food_items BEGIN
+            INSERT INTO search_index_fts(entity_type, entity_id, title, body)
+            VALUES ('FOOD', new.id, new.name, COALESCE(new.barcode, '') || ' ' || new.sourceAttribution);
+        END
+        """.trimIndent()
+    )
+    connection.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_food_items_ad AFTER DELETE ON food_items BEGIN
+            DELETE FROM search_index_fts WHERE entity_type = 'FOOD' AND entity_id = old.id;
+        END
+        """.trimIndent()
+    )
+    connection.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_food_items_au AFTER UPDATE ON food_items BEGIN
+            DELETE FROM search_index_fts WHERE entity_type = 'FOOD' AND entity_id = old.id;
+            INSERT INTO search_index_fts(entity_type, entity_id, title, body)
+            VALUES ('FOOD', new.id, new.name, COALESCE(new.barcode, '') || ' ' || new.sourceAttribution);
+        END
+        """.trimIndent()
+    )
+
+    // Exercise triggers
+    connection.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_exercises_ai AFTER INSERT ON exercises BEGIN
+            INSERT INTO search_index_fts(entity_type, entity_id, title, body)
+            VALUES ('EXERCISE', new.id, new.name, new.category || ' ' || new.primaryMuscle || ' ' || new.equipment || ' ' || new.instructions);
+        END
+        """.trimIndent()
+    )
+    connection.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_exercises_ad AFTER DELETE ON exercises BEGIN
+            DELETE FROM search_index_fts WHERE entity_type = 'EXERCISE' AND entity_id = old.id;
+        END
+        """.trimIndent()
+    )
+    connection.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_exercises_au AFTER UPDATE ON exercises BEGIN
+            DELETE FROM search_index_fts WHERE entity_type = 'EXERCISE' AND entity_id = old.id;
+            INSERT INTO search_index_fts(entity_type, entity_id, title, body)
+            VALUES ('EXERCISE', new.id, new.name, new.category || ' ' || new.primaryMuscle || ' ' || new.equipment || ' ' || new.instructions);
+        END
+        """.trimIndent()
+    )
+
+    // Study note triggers
+    connection.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_study_notes_ai AFTER INSERT ON study_notes BEGIN
+            INSERT INTO search_index_fts(entity_type, entity_id, title, body)
+            VALUES ('STUDY_NOTE', new.id, new.title, new.contentMarkdown);
+        END
+        """.trimIndent()
+    )
+    connection.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_study_notes_ad AFTER DELETE ON study_notes BEGIN
+            DELETE FROM search_index_fts WHERE entity_type = 'STUDY_NOTE' AND entity_id = old.id;
+        END
+        """.trimIndent()
+    )
+    connection.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_study_notes_au AFTER UPDATE ON study_notes BEGIN
+            DELETE FROM search_index_fts WHERE entity_type = 'STUDY_NOTE' AND entity_id = old.id;
+            INSERT INTO search_index_fts(entity_type, entity_id, title, body)
+            VALUES ('STUDY_NOTE', new.id, new.title, new.contentMarkdown);
+        END
+        """.trimIndent()
+    )
+}

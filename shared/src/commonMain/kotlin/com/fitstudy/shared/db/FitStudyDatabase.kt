@@ -1078,7 +1078,7 @@ interface BackupDao {
 
     @Transaction
     suspend fun clearAllTablesInFkOrder() {
-        // Delete child tables before parent tables to satisfy every ForeignKey.RESTRICT / CASCADE
+        // Delete child tables before parent tables to satisfy every ForeignKey.RESTRICT / CASCADE.
         deleteAllRecipeIngredients()
         deleteAllMealLogs()
         deleteAllRecipes()
@@ -1099,6 +1099,7 @@ interface BackupDao {
         deleteAllExamCountdowns()
         deleteAllStudyNotes()
         deleteAllStudyTags()
+        // StudyFolderEntity.parentFolderId has no self-referencing FK constraint, so single-statement delete is safe.
         deleteAllStudyFolders()
 
         deleteAllActiveTimers()
@@ -1107,6 +1108,7 @@ interface BackupDao {
 
     @Transaction
     suspend fun replaceAllSnapshot(snapshot: DatabaseSnapshot) {
+        val orderedStudyFolders = sortStudyFoldersTopologically(snapshot.studyFolders)
         clearAllTablesInFkOrder()
 
         // Insert parent tables before child tables to satisfy every foreign key constraint
@@ -1127,7 +1129,7 @@ interface BackupDao {
         if (snapshot.progressPhotos.isNotEmpty()) insertProgressPhotos(snapshot.progressPhotos)
         if (snapshot.sleepEntries.isNotEmpty()) insertSleepEntries(snapshot.sleepEntries)
 
-        if (snapshot.studyFolders.isNotEmpty()) insertStudyFolders(snapshot.studyFolders)
+        if (orderedStudyFolders.isNotEmpty()) insertStudyFolders(orderedStudyFolders)
         if (snapshot.studyNotes.isNotEmpty()) insertStudyNotes(snapshot.studyNotes)
         if (snapshot.studyTags.isNotEmpty()) insertStudyTags(snapshot.studyTags)
         if (snapshot.studyNoteTagCrossRefs.isNotEmpty()) insertStudyNoteTagCrossRefs(snapshot.studyNoteTagCrossRefs)
@@ -1136,6 +1138,55 @@ interface BackupDao {
 
         if (snapshot.activeTimers.isNotEmpty()) insertActiveTimers(snapshot.activeTimers)
     }
+}
+
+/**
+ * Validates and orders [folders] topologically so every parent folder precedes its children.
+ * Rejects duplicate IDs, self-references, orphan parentFolderId references, and cycles.
+ */
+internal fun sortStudyFoldersTopologically(
+    folders: List<StudyFolderEntity>
+): List<StudyFolderEntity> {
+    if (folders.isEmpty()) return emptyList()
+
+    val byId = LinkedHashMap<Long, StudyFolderEntity>(folders.size)
+    for (folder in folders) {
+        require(byId.put(folder.id, folder) == null) {
+            "Doppelte Ordner-ID im Backup: ${folder.id}"
+        }
+    }
+
+    val childrenByParent = HashMap<Long, MutableList<StudyFolderEntity>>()
+    val ready = ArrayDeque<StudyFolderEntity>()
+
+    for (folder in folders) {
+        val parentId = folder.parentFolderId
+        if (parentId == null) {
+            ready.addLast(folder)
+        } else {
+            require(parentId != folder.id) {
+                "Zyklischer Ordnerverweis: Ordner ${folder.id} verweist auf sich selbst."
+            }
+            require(parentId in byId) {
+                "Verwaister Ordnerverweis: Ordner ${folder.id} verweist auf fehlenden Elternordner $parentId."
+            }
+            childrenByParent.getOrPut(parentId) { mutableListOf() }.add(folder)
+        }
+    }
+
+    val ordered = ArrayList<StudyFolderEntity>(folders.size)
+    while (ready.isNotEmpty()) {
+        val current = ready.removeFirst()
+        ordered.add(current)
+        childrenByParent[current.id]?.forEach { child ->
+            ready.addLast(child)
+        }
+    }
+
+    require(ordered.size == folders.size) {
+        "Zyklische Ordnerstruktur im Backup erkannt."
+    }
+    return ordered
 }
 
 // --- Database ---

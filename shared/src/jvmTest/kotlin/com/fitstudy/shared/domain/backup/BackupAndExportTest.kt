@@ -41,6 +41,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -595,6 +596,185 @@ class BackupAndExportTest {
             assertTrue(root.containsKey("body"))
             assertTrue(root.containsKey("sleep"))
             assertTrue(root.containsKey("study"))
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun backupManager_sortsNestedStudyFoldersTopologicallyAndRejectsCyclesAndOrphans() = runTest {
+        val clock = FakeAppClock(nowMillis = 1_766_312_000_000L, currentDate = LocalDate(2026, 12, 21))
+        val storage = InMemoryFileStorage()
+        val crypto = JvmAesGcmTestCrypto()
+        val db = buildFitStudyDatabase(Room.inMemoryDatabaseBuilder<FitStudyDatabase>())
+
+        try {
+            val manager = BackupManager(db = db, storage = storage, crypto = crypto, clock = clock)
+
+            // Seed existing live DB entry so failed restores prove DB stays untouched
+            db.waterDao().insert(
+                WaterLogEntity(dateIso = "2026-12-21", amountMl = 600, loggedAtEpochMillis = clock.nowMillis)
+            )
+
+            // Cyclic folder snapshot (1 -> 2, 2 -> 1) MUST fail before mutating live DB
+            val cyclicPayload = """
+                {
+                  "manifest": { "schemaVersion": 1, "createdAtEpochMillis": 1000, "appVersion": "1.0.0", "fileCount": 0 },
+                  "dbSnapshot": {
+                    "studyFolders": [
+                      { "id": 1, "parentFolderId": 2, "name": "A", "sortOrder": 0, "createdAtEpochMillis": 1000 },
+                      { "id": 2, "parentFolderId": 1, "name": "B", "sortOrder": 1, "createdAtEpochMillis": 1000 }
+                    ]
+                  },
+                  "privateFiles": []
+                }
+            """.trimIndent().encodeToByteArray()
+            val cyclicArchive = crypto.encrypt(cyclicPayload, "geheim123")
+            assertIs<RestoreResult.Failed>(manager.restoreEncryptedBackup("geheim123", cyclicArchive))
+            assertEquals(600, db.waterDao().totalForDate("2026-12-21"))
+
+            // Self-referencing folder (1 -> 1) MUST fail before mutating live DB
+            val selfCyclePayload = """
+                {
+                  "manifest": { "schemaVersion": 1, "createdAtEpochMillis": 1000, "appVersion": "1.0.0", "fileCount": 0 },
+                  "dbSnapshot": {
+                    "studyFolders": [
+                      { "id": 1, "parentFolderId": 1, "name": "Self", "sortOrder": 0, "createdAtEpochMillis": 1000 }
+                    ]
+                  },
+                  "privateFiles": []
+                }
+            """.trimIndent().encodeToByteArray()
+            val selfCycleArchive = crypto.encrypt(selfCyclePayload, "geheim123")
+            assertIs<RestoreResult.Failed>(manager.restoreEncryptedBackup("geheim123", selfCycleArchive))
+            assertEquals(600, db.waterDao().totalForDate("2026-12-21"))
+
+            // Orphan parentFolderId (1 -> 999) MUST fail before mutating live DB
+            val orphanPayload = """
+                {
+                  "manifest": { "schemaVersion": 1, "createdAtEpochMillis": 1000, "appVersion": "1.0.0", "fileCount": 0 },
+                  "dbSnapshot": {
+                    "studyFolders": [
+                      { "id": 1, "parentFolderId": 999, "name": "Orphan", "sortOrder": 0, "createdAtEpochMillis": 1000 }
+                    ]
+                  },
+                  "privateFiles": []
+                }
+            """.trimIndent().encodeToByteArray()
+            val orphanArchive = crypto.encrypt(orphanPayload, "geheim123")
+            assertIs<RestoreResult.Failed>(manager.restoreEncryptedBackup("geheim123", orphanArchive))
+            assertEquals(600, db.waterDao().totalForDate("2026-12-21"))
+
+            // Valid nested snapshot where child id (1) < parent id (2) and grandchild id (3) -> 1
+            val nestedPayload = """
+                {
+                  "manifest": { "schemaVersion": 1, "createdAtEpochMillis": 1000, "appVersion": "1.0.0", "fileCount": 0 },
+                  "dbSnapshot": {
+                    "studyFolders": [
+                      { "id": 1, "parentFolderId": 2, "name": "Algorithmen", "sortOrder": 1, "createdAtEpochMillis": 1000 },
+                      { "id": 3, "parentFolderId": 1, "name": "Graphen", "sortOrder": 2, "createdAtEpochMillis": 1000 },
+                      { "id": 2, "parentFolderId": null, "name": "Informatik", "sortOrder": 0, "createdAtEpochMillis": 1000 }
+                    ],
+                    "studyNotes": [
+                      { "id": 10, "folderId": 1, "title": "BFS", "contentMarkdown": "Queue", "tagsCsv": "", "updatedAtEpochMillis": 1000, "createdAtEpochMillis": 1000 }
+                    ]
+                  },
+                  "privateFiles": []
+                }
+            """.trimIndent().encodeToByteArray()
+            val nestedArchive = crypto.encrypt(nestedPayload, "geheim123")
+            assertIs<RestoreResult.Success>(manager.restoreEncryptedBackup("geheim123", nestedArchive))
+            assertEquals(0, db.waterDao().totalForDate("2026-12-21"))
+            assertEquals(2L, db.studyFolderDao().getById(1)?.parentFolderId)
+            assertNull(db.studyFolderDao().getById(2)?.parentFolderId)
+            assertEquals(1L, db.studyFolderDao().getById(3)?.parentFolderId)
+            assertEquals("BFS", db.studyNoteDao().getById(10)?.title)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    @OptIn(ExperimentalEncodingApi::class)
+    fun backupManager_rollsBackOverwrittenAndNewFilesWhenDbTransactionFailsAndReportsRollbackFailure() = runTest {
+        val clock = FakeAppClock(nowMillis = 1_766_312_000_000L, currentDate = LocalDate(2026, 12, 21))
+        val storage = InMemoryFileStorage()
+        val crypto = JvmAesGcmTestCrypto()
+        val db = buildFitStudyDatabase(Room.inMemoryDatabaseBuilder<FitStudyDatabase>())
+
+        try {
+            val manager = BackupManager(db = db, storage = storage, crypto = crypto, clock = clock)
+
+            // Seed live DB and existing private photo
+            db.waterDao().insert(
+                WaterLogEntity(dateIso = "2026-12-21", amountMl = 750, loggedAtEpochMillis = clock.nowMillis)
+            )
+            val originalBytes = byteArrayOf(1, 2, 3, 4)
+            val overwrittenBytes = byteArrayOf(9, 8, 7, 6)
+            val newFileBytes = byteArrayOf(5, 5, 5)
+            storage.saveBytes(PrivateFileCategory.PROGRESS_PHOTOS, "existing.jpg", originalBytes)
+
+            val overwrittenBase64 = Base64.encode(overwrittenBytes)
+            val newBase64 = Base64.encode(newFileBytes)
+
+            // Valid schemaVersion=1 backup with an invalid FK reference in workoutSets (sessionId=999, exerciseId=999)
+            val brokenFkPayload = """
+                {
+                  "manifest": { "schemaVersion": 1, "createdAtEpochMillis": 1000, "appVersion": "1.0.0", "fileCount": 2 },
+                  "dbSnapshot": {
+                    "waterLogs": [
+                      { "id": 1, "dateIso": "2026-12-21", "amountMl": 100, "loggedAtEpochMillis": 1000 }
+                    ],
+                    "workoutSets": [
+                      { "id": 1, "sessionId": 999, "exerciseId": 999, "setOrder": 1, "weightKg": 50.0, "reps": 10 }
+                    ]
+                  },
+                  "privateFiles": [
+                    { "category": "PROGRESS_PHOTOS", "fileName": "existing.jpg", "contentBase64": "$overwrittenBase64" },
+                    { "category": "PROGRESS_PHOTOS", "fileName": "new_staged.jpg", "contentBase64": "$newBase64" }
+                  ]
+                }
+            """.trimIndent().encodeToByteArray()
+            val brokenFkArchive = crypto.encrypt(brokenFkPayload, "geheim123")
+
+            val result = manager.restoreEncryptedBackup("geheim123", brokenFkArchive)
+            val failed = assertIs<RestoreResult.Failed>(result)
+            assertTrue(
+                failed.reason.contains("Datenbestand unverändert"),
+                "Expected clean rollback message, got: ${failed.reason}"
+            )
+            // DB rolled back cleanly
+            assertEquals(750, db.waterDao().totalForDate("2026-12-21"))
+            // Existing overwritten file restored to original bytes and newly staged file removed
+            assertContentEquals(originalBytes, storage.readBytes(PrivateFileCategory.PROGRESS_PHOTOS, "existing.jpg"))
+            assertNull(storage.readBytes(PrivateFileCategory.PROGRESS_PHOTOS, "new_staged.jpg"))
+
+            // Now simulate a rollback failure when deleting the newly created file during rollback
+            val failingRollbackStorage = object : FileStoragePort by storage {
+                override suspend fun deleteFile(
+                    category: PrivateFileCategory,
+                    relativePath: String
+                ): Boolean {
+                    throw IllegalStateException("Disk read-only during rollback")
+                }
+            }
+            val managerWithFailingRollback = BackupManager(
+                db = db,
+                storage = failingRollbackStorage,
+                crypto = crypto,
+                clock = clock
+            )
+            val partialRollbackResult = assertIs<RestoreResult.Failed>(
+                managerWithFailingRollback.restoreEncryptedBackup("geheim123", brokenFkArchive)
+            )
+            assertTrue(
+                partialRollbackResult.reason.contains("unvollständigem Datei-Rollback"),
+                "Expected partial rollback warning, got: ${partialRollbackResult.reason}"
+            )
+            assertFalse(
+                partialRollbackResult.reason.contains("Datenbestand unverändert"),
+                "Must not claim state is unchanged when file rollback failed: ${partialRollbackResult.reason}"
+            )
         } finally {
             db.close()
         }

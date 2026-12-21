@@ -23,6 +23,7 @@ import com.fitstudy.shared.db.UserProfileEntity
 import com.fitstudy.shared.db.WaterLogEntity
 import com.fitstudy.shared.db.WorkoutSessionEntity
 import com.fitstudy.shared.db.WorkoutSetEntity
+import com.fitstudy.shared.db.sortStudyFoldersTopologically
 import com.fitstudy.shared.domain.security.AppLockController
 import com.fitstudy.shared.ports.BackupCryptoPort
 import com.fitstudy.shared.ports.FileStoragePort
@@ -893,7 +894,18 @@ class BackupManager(
             return RestoreResult.Failed("Ungültige Dateieinträge im Backup: ${e.message ?: e::class.simpleName}")
         }
 
-        val entitySnapshot = payload.dbSnapshot.toDatabaseSnapshot()
+        val rawSnapshot = payload.dbSnapshot.toDatabaseSnapshot()
+        val entitySnapshot = try {
+            rawSnapshot.copy(
+                studyFolders = sortStudyFoldersTopologically(rawSnapshot.studyFolders)
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            return RestoreResult.Failed(
+                "Ungültige Ordnerstruktur im Backup: ${e.message ?: e::class.simpleName}"
+            )
+        }
 
         // 3. Stage private files with rollback tracking, then replace DB atomically in one transaction.
         val existingFilesByCategory = BACKED_UP_CATEGORIES.associateWith { category ->
@@ -926,12 +938,21 @@ class BackupManager(
             }
             throw ce
         } catch (e: Exception) {
-            withContext(NonCancellable) {
+            val rollbackFailures = withContext(NonCancellable) {
                 rollbackFiles(overwrittenOriginals, newlyWrittenKeys)
             }
-            return RestoreResult.Failed(
-                "Wiederherstellung fehlgeschlagen (Datenbestand unverändert): ${e.message ?: e::class.simpleName}"
-            )
+            val causeSummary = e.message ?: e::class.simpleName
+            return if (rollbackFailures.isEmpty()) {
+                RestoreResult.Failed(
+                    "Wiederherstellung fehlgeschlagen (Datenbestand unverändert): $causeSummary"
+                )
+            } else {
+                RestoreResult.Failed(
+                    "Wiederherstellung fehlgeschlagen mit unvollständigem Datei-Rollback " +
+                        "(Warnung: private Dateien möglicherweise teilweise verändert; Fehler: " +
+                        "${rollbackFailures.joinToString("; ")}): $causeSummary"
+                )
+            }
         }
 
         // 4. Clean up obsolete private files only after DB commit succeeds.
@@ -962,13 +983,31 @@ class BackupManager(
     private suspend fun rollbackFiles(
         overwrittenOriginals: Map<Pair<PrivateFileCategory, String>, ByteArray>,
         newlyWrittenKeys: List<Pair<PrivateFileCategory, String>>
-    ) {
+    ): List<String> {
+        val failures = mutableListOf<String>()
         for ((category, fileName) in newlyWrittenKeys) {
-            runCatching { storage.deleteFile(category, fileName) }
+            val deleted = try {
+                storage.deleteFile(category, fileName)
+            } catch (e: Exception) {
+                failures.add("DELETE ${category.name}/$fileName: ${e.message ?: e::class.simpleName}")
+                continue
+            }
+            if (!deleted) {
+                val stillExists = runCatching { storage.readBytes(category, fileName) != null }
+                    .getOrDefault(true)
+                if (stillExists) {
+                    failures.add("DELETE ${category.name}/$fileName konnte Datei nicht entfernen")
+                }
+            }
         }
         for ((key, originalBytes) in overwrittenOriginals) {
-            runCatching { storage.saveBytes(key.first, key.second, originalBytes) }
+            try {
+                storage.saveBytes(key.first, key.second, originalBytes)
+            } catch (e: Exception) {
+                failures.add("RESTORE ${key.first.name}/${key.second}: ${e.message ?: e::class.simpleName}")
+            }
         }
+        return failures
     }
 
     companion object {

@@ -1,6 +1,7 @@
 package com.fitstudy.shared.db
 
 import androidx.room.Room
+import androidx.room.useWriterConnection
 import com.fitstudy.shared.core.CanonicalUnit
 import com.fitstudy.shared.core.convertToGrams
 import kotlinx.coroutines.test.runTest
@@ -169,6 +170,86 @@ class SeedAndUnitTest {
             assertEquals(exercise.id, exUpsertId)
             assertEquals("Nochmals aktualisiert", db.exerciseDao().getById(exercise.id)?.instructions)
             assertEquals(exercise.id, db.workoutDao().setsForSession(sessionId).single().exerciseId)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun recipeFtsTriggers_indexInsertUpdateAndDelete() = runTest {
+        val db = buildFitStudyDatabase(Room.inMemoryDatabaseBuilder<FitStudyDatabase>())
+        try {
+            val recipeId = db.recipeDao().insertRecipe(
+                RecipeEntity(
+                    name = "Protein Porridge",
+                    servings = 2,
+                    notes = "Mit Zimt und Blaubeeren",
+                    createdAtEpochMillis = 1_000L
+                )
+            )
+            assertTrue(
+                db.searchDao().search("Porridge")
+                    .any { it.entityType == "RECIPE" && it.entityId == recipeId }
+            )
+            assertTrue(
+                db.searchDao().search("Blaubeeren")
+                    .any { it.entityType == "RECIPE" && it.entityId == recipeId }
+            )
+
+            // Verify UPDATE trigger refreshes title and notes
+            db.useWriterConnection { transactor ->
+                transactor.usePrepared(
+                    "UPDATE recipes SET name = ?, notes = ? WHERE id = ?"
+                ) { stmt ->
+                    stmt.bindText(1, "Quark Bowl")
+                    stmt.bindText(2, "Mit Mango")
+                    stmt.bindLong(3, recipeId)
+                    stmt.step()
+                }
+            }
+            assertTrue(
+                db.searchDao().search("Porridge")
+                    .none { it.entityType == "RECIPE" && it.entityId == recipeId }
+            )
+            assertTrue(
+                db.searchDao().search("Mango")
+                    .any { it.entityType == "RECIPE" && it.entityId == recipeId }
+            )
+
+            // Verify DELETE trigger removes entry from FTS5 index
+            db.useWriterConnection { transactor ->
+                transactor.usePrepared("DELETE FROM recipes WHERE id = ?") { stmt ->
+                    stmt.bindLong(1, recipeId)
+                    stmt.step()
+                }
+            }
+            assertTrue(
+                db.searchDao().search("Quark")
+                    .none { it.entityType == "RECIPE" && it.entityId == recipeId }
+            )
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun workoutRepository_loadActiveTimerReturnsNullForUnknownKind() = runTest {
+        val db = buildFitStudyDatabase(Room.inMemoryDatabaseBuilder<FitStudyDatabase>())
+        try {
+            db.activeTimerDao().upsert(
+                ActiveTimerEntity(
+                    id = "active_timer",
+                    kind = "UNKNOWN_LEGACY_KIND",
+                    label = "Alt",
+                    durationSeconds = 60,
+                    targetEndEpochMillis = 99_999L,
+                    pausedRemainingSeconds = null,
+                    isRunning = true,
+                    startedAtEpochMillis = 1_000L
+                )
+            )
+            val repo = com.fitstudy.shared.domain.training.WorkoutRepository(db)
+            assertEquals(null, repo.loadActiveTimer())
         } finally {
             db.close()
         }

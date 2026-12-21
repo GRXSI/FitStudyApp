@@ -247,6 +247,11 @@ fun TodayScreen(
                         Text("Trainings: ${overview.totalWorkouts}")
                         Text("Lernzeit: ${overview.totalStudyMinutes} Min.")
                     }
+                    Text(
+                        text = "Ø pro erfasstem Tag",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween

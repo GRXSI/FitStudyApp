@@ -72,12 +72,12 @@ object CsvJsonExporter {
             append('\n')
             for (meal in meals) {
                 append(csvRow(
-                    meal.dateIso,
-                    meal.displayName,
-                    meal.kcal.toString(),
-                    meal.proteinG.toString(),
-                    meal.carbsG.toString(),
-                    meal.fatG.toString()
+                    escapeCsvField(meal.dateIso),
+                    escapeCsvField(meal.displayName),
+                    numericCsvField(meal.kcal),
+                    numericCsvField(meal.proteinG),
+                    numericCsvField(meal.carbsG),
+                    numericCsvField(meal.fatG)
                 ))
                 append('\n')
             }
@@ -97,10 +97,10 @@ object CsvJsonExporter {
                 val sets = setsBySessionId[session.id].orEmpty()
                 if (sets.isEmpty()) {
                     append(csvRow(
-                        session.dateIso,
-                        session.workoutType,
-                        session.durationMinutes?.toString().orEmpty(),
-                        session.distanceKm?.toString().orEmpty(),
+                        escapeCsvField(session.dateIso),
+                        escapeCsvField(session.workoutType),
+                        numericCsvField(session.durationMinutes),
+                        numericCsvField(session.distanceKm),
                         "",
                         "",
                         ""
@@ -110,13 +110,13 @@ object CsvJsonExporter {
                     for (set in sets) {
                         val distance = set.distanceKm ?: session.distanceKm
                         append(csvRow(
-                            session.dateIso,
-                            session.workoutType,
-                            session.durationMinutes?.toString().orEmpty(),
-                            distance?.toString().orEmpty(),
-                            exerciseNamesById[set.exerciseId].orEmpty(),
-                            set.reps?.toString().orEmpty(),
-                            set.weightKg?.toString().orEmpty()
+                            escapeCsvField(session.dateIso),
+                            escapeCsvField(session.workoutType),
+                            numericCsvField(session.durationMinutes),
+                            numericCsvField(distance),
+                            escapeCsvField(exerciseNamesById[set.exerciseId].orEmpty()),
+                            numericCsvField(set.reps),
+                            numericCsvField(set.weightKg)
                         ))
                         append('\n')
                     }
@@ -163,17 +163,28 @@ object CsvJsonExporter {
     }
 
     private fun csvRow(vararg fields: String): String =
-        fields.joinToString(separator = ",") { escapeCsvField(it) }
+        fields.joinToString(separator = ",")
+
+    internal fun numericCsvField(value: Number?): String =
+        value?.toString().orEmpty()
 
     internal fun escapeCsvField(value: String): String {
-        val needsQuoting = value.any { it == ',' || it == '"' || it == '\n' || it == '\r' }
-        if (!needsQuoting) return value
-        return buildString(value.length + 2) {
+        val neutralized = if (value.isNotEmpty() && isFormulaPrefix(value[0])) {
+            "'$value"
+        } else {
+            value
+        }
+        val needsQuoting = neutralized.any { it == ',' || it == '"' || it == '\n' || it == '\r' }
+        if (!needsQuoting) return neutralized
+        return buildString(neutralized.length + 2) {
             append('"')
-            for (ch in value) {
+            for (ch in neutralized) {
                 if (ch == '"') append("\"\"") else append(ch)
             }
             append('"')
         }
     }
+
+    private fun isFormulaPrefix(ch: Char): Boolean =
+        ch == '=' || ch == '+' || ch == '-' || ch == '@' || ch == '\t' || ch == '\r'
 }

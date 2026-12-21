@@ -34,15 +34,15 @@ object SleepDebtCalculator {
             )
         }
 
-        val recentNights = validEntries
-            .sortedWith(
-                compareByDescending<SleepEntryEntity> { it.dateIso }
-                    .thenByDescending { it.id }
-            )
+        val recentNightsMinutes = validEntries
+            .groupBy { it.dateIso }
+            .entries
+            .sortedByDescending { it.key }
             .take(MAX_WINDOW_NIGHTS)
+            .map { (_, dayEntries) -> dayEntries.sumOf { it.durationMinutes } }
 
-        val avgHours = recentNights
-            .sumOf { it.durationMinutes / MINUTES_PER_HOUR } / recentNights.size
+        val avgHours = recentNightsMinutes
+            .sumOf { it / MINUTES_PER_HOUR } / recentNightsMinutes.size
 
         val deficitHours = maxOf(0.0, targetHoursPerNight - avgHours)
         val needsMoreSleep = deficitHours >= DEFICIT_THRESHOLD_HOURS

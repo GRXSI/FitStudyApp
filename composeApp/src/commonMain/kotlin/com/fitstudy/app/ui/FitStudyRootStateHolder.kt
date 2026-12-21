@@ -161,6 +161,20 @@ data class FitStudyUiState(
     val compareAfterLabel: String = ""
 )
 
+interface WaterReminderStateStore {
+    fun isEnabled(): Boolean
+    fun setEnabled(enabled: Boolean)
+}
+
+class InMemoryWaterReminderStateStore(
+    private var enabled: Boolean = false
+) : WaterReminderStateStore {
+    override fun isEnabled(): Boolean = enabled
+    override fun setEnabled(enabled: Boolean) {
+        this.enabled = enabled
+    }
+}
+
 class FitStudyRootStateHolder(
     private val db: FitStudyDatabase,
     private val clock: AppClock = SystemAppClock(),
@@ -187,40 +201,70 @@ class FitStudyRootStateHolder(
         workoutRepository = workoutRepository,
         bodyAndSleepRepository = bodyAndSleepRepository,
         studyRepository = studyRepository
-    )
+    ),
+    private val waterReminderStateStore: WaterReminderStateStore = InMemoryWaterReminderStateStore()
 ) {
-    private val _state = MutableStateFlow(FitStudyUiState(today = clock.today()))
+    private val _state = MutableStateFlow(
+        FitStudyUiState(
+            today = clock.today(),
+            waterReminderEnabled = waterReminderStateStore.isEnabled()
+        )
+    )
     val state: StateFlow<FitStudyUiState> = _state.asStateFlow()
 
     suspend fun initialize() {
         val seedStats = SeedDataLoader.seedIfEmpty(db)
         val today = clock.today()
-        val profile = userProfileRepository.loadProfile()
-        val lockMode = parseLockMode(profile?.lockMode)
+        val storedProfile = userProfileRepository.loadProfile()
+        val storedLockMode = parseLockMode(storedProfile?.lockMode)
+        val lockRecovered = storedProfile != null &&
+            storedLockMode != AppLockMode.OFF &&
+            !biometricPort.isBiometricAvailable()
+        val effectiveProfile = if (lockRecovered) {
+            storedProfile!!.copy(lockMode = AppLockMode.OFF.name).also {
+                userProfileRepository.saveProfile(it)
+            }
+        } else {
+            storedProfile
+        }
+        val lockMode = if (lockRecovered) AppLockMode.OFF else storedLockMode
         val activeTimer = workoutRepository.loadActiveTimer()
         val remaining = activeTimer?.let { TimerEngine.remainingSeconds(it, clock.nowEpochMillis()) } ?: 0
+        val reminderEnabled = waterReminderStateStore.isEnabled()
 
         _state.update { current ->
-            val shouldLock = profile != null && AppLockController.requiresAuth(
+            val unlocked = if (lockRecovered) true else current.isSessionUnlocked
+            val shouldLock = effectiveProfile != null && AppLockController.requiresAuth(
                 mode = lockMode,
                 targetTab = current.selectedTab,
-                isSessionUnlocked = current.isSessionUnlocked
+                isSessionUnlocked = unlocked
             )
             current.copy(
                 isInitializing = false,
                 seedStats = seedStats,
                 today = today,
-                profile = profile,
-                requiresOnboarding = profile == null,
+                profile = effectiveProfile,
+                requiresOnboarding = effectiveProfile == null,
                 lockMode = lockMode,
+                isSessionUnlocked = unlocked,
                 showLockGate = shouldLock,
+                pendingLockedTab = if (shouldLock) current.selectedTab else null,
+                waterReminderEnabled = reminderEnabled,
                 activeTimer = activeTimer,
-                activeTimerRemainingSeconds = remaining
+                activeTimerRemainingSeconds = remaining,
+                latestGhostPhotoBytes = if (shouldLock) null else current.latestGhostPhotoBytes,
+                compareBeforePhotoBytes = if (shouldLock) null else current.compareBeforePhotoBytes,
+                compareAfterPhotoBytes = if (shouldLock) null else current.compareAfterPhotoBytes,
+                compareBeforeLabel = if (shouldLock) "" else current.compareBeforeLabel,
+                compareAfterLabel = if (shouldLock) "" else current.compareAfterLabel,
+                statusMessage = if (lockRecovered) LOCK_DISABLED_WARNING else current.statusMessage
             )
         }
 
         refreshDashboard()
-        refreshTab(_state.value.selectedTab)
+        if (!_state.value.showLockGate) {
+            refreshTab(_state.value.selectedTab)
+        }
     }
 
     suspend fun submitOnboarding(profile: UserProfile): OnboardingSubmitResult {
@@ -270,7 +314,7 @@ class FitStudyRootStateHolder(
             userProfileRepository.saveProfile(updatedProfile)
         }
         _state.update { current ->
-            val unlocked = if (mode == AppLockMode.OFF) true else false
+            val unlocked = mode == AppLockMode.OFF
             val mustLockNow = AppLockController.requiresAuth(mode, current.selectedTab, unlocked)
             current.copy(
                 profile = updatedProfile ?: current.profile,
@@ -278,6 +322,11 @@ class FitStudyRootStateHolder(
                 isSessionUnlocked = unlocked,
                 showLockGate = mustLockNow,
                 pendingLockedTab = if (mustLockNow) current.selectedTab else null,
+                latestGhostPhotoBytes = if (mustLockNow) null else current.latestGhostPhotoBytes,
+                compareBeforePhotoBytes = if (mustLockNow) null else current.compareBeforePhotoBytes,
+                compareAfterPhotoBytes = if (mustLockNow) null else current.compareAfterPhotoBytes,
+                compareBeforeLabel = if (mustLockNow) "" else current.compareBeforeLabel,
+                compareAfterLabel = if (mustLockNow) "" else current.compareAfterLabel,
                 errorMessage = null,
                 statusMessage = "App-Sperre geändert: ${lockModeLabel(mode)}"
             )
@@ -307,6 +356,28 @@ class FitStudyRootStateHolder(
     }
 
     suspend fun attemptBiometricUnlock(): Boolean {
+        val current = _state.value
+        if (current.lockMode != AppLockMode.OFF && !biometricPort.isBiometricAvailable()) {
+            val targetTab = current.pendingLockedTab ?: current.selectedTab
+            val updatedProfile = current.profile?.copy(lockMode = AppLockMode.OFF.name)
+            _state.update {
+                it.copy(
+                    profile = updatedProfile ?: it.profile,
+                    lockMode = AppLockMode.OFF,
+                    isSessionUnlocked = true,
+                    showLockGate = false,
+                    pendingLockedTab = null,
+                    selectedTab = targetTab,
+                    errorMessage = null,
+                    statusMessage = LOCK_DISABLED_WARNING
+                )
+            }
+            if (updatedProfile != null) {
+                userProfileRepository.saveProfile(updatedProfile)
+            }
+            refreshTab(targetTab)
+            return true
+        }
         val ok = biometricPort.authenticate(
             promptTitle = "FitStudy entsperren",
             promptSubtitle = "Bitte bestätige deine Identität für deine geschützten Daten."
@@ -327,7 +398,29 @@ class FitStudyRootStateHolder(
         return ok
     }
 
-    fun onAppBackgrounded() {
+    suspend fun onAppBackgrounded() {
+        val snapshot = _state.value
+        if (snapshot.lockMode == AppLockMode.OFF) {
+            return
+        }
+        if (!biometricPort.isBiometricAvailable()) {
+            val updatedProfile = snapshot.profile?.copy(lockMode = AppLockMode.OFF.name)
+            _state.update { current ->
+                current.copy(
+                    profile = updatedProfile ?: current.profile,
+                    lockMode = AppLockMode.OFF,
+                    isSessionUnlocked = true,
+                    showLockGate = false,
+                    pendingLockedTab = null,
+                    errorMessage = null,
+                    statusMessage = LOCK_DISABLED_WARNING
+                )
+            }
+            if (updatedProfile != null) {
+                userProfileRepository.saveProfile(updatedProfile)
+            }
+            return
+        }
         _state.update { current ->
             if (current.lockMode == AppLockMode.OFF) {
                 current
@@ -340,7 +433,12 @@ class FitStudyRootStateHolder(
                 current.copy(
                     isSessionUnlocked = false,
                     showLockGate = mustLock,
-                    pendingLockedTab = if (mustLock) current.selectedTab else null
+                    pendingLockedTab = if (mustLock) current.selectedTab else null,
+                    latestGhostPhotoBytes = null,
+                    compareBeforePhotoBytes = null,
+                    compareAfterPhotoBytes = null,
+                    compareBeforeLabel = "",
+                    compareAfterLabel = ""
                 )
             }
         }
@@ -521,20 +619,36 @@ class FitStudyRootStateHolder(
             return
         }
         val candidates = aiVisionPort.recognizeFoods(imageBytes)
-        if (candidates.isEmpty()) {
-            _state.update {
-                it.copy(barcodeStatus = "Kein Barcode oder Nährwertetikett erkannt.")
-            }
-            return
-        }
         val barcodeHit = candidates.firstOrNull { it.name.startsWith("barcode:") }
             ?.name?.removePrefix("barcode:")?.trim()
         if (!barcodeHit.isNullOrEmpty()) {
             lookupBarcode(barcodeHit)
             return
         }
-        val ocrRaw = candidates.joinToString("\n") { it.name }
-        val parsed = EuNutritionLabelParser.parse(ocrRaw)
+        val rawText = aiVisionPort.extractRawText(imageBytes)
+        if (rawText.isNullOrBlank()) {
+            _state.update {
+                it.copy(
+                    lastParsedLabel = null,
+                    barcodeStatus = "Kein Barcode oder Nährwertetikett erkannt."
+                )
+            }
+            return
+        }
+        val parsed = EuNutritionLabelParser.parse(rawText)
+        val hasNutritionValue = parsed.kcal != null ||
+            parsed.proteinGrams != null ||
+            parsed.carbsGrams != null ||
+            parsed.fatGrams != null
+        if (!hasNutritionValue) {
+            _state.update {
+                it.copy(
+                    lastParsedLabel = null,
+                    barcodeStatus = "Kein Barcode oder Nährwertetikett erkannt."
+                )
+            }
+            return
+        }
         _state.update {
             it.copy(
                 lastParsedLabel = parsed,
@@ -560,6 +674,7 @@ class FitStudyRootStateHolder(
     }
 
     fun setWaterReminderEnabled(enabled: Boolean) {
+        waterReminderStateStore.setEnabled(enabled)
         _state.update {
             it.copy(
                 waterReminderEnabled = enabled,
@@ -734,7 +849,13 @@ class FitStudyRootStateHolder(
         }
     }
 
-    suspend fun startTimer(kind: TimerKind, label: String, durationSeconds: Int) {
+    suspend fun startTimer(
+        kind: TimerKind,
+        label: String,
+        durationSeconds: Int,
+        isPhaseAdvance: Boolean = false
+    ) {
+        val replacedExisting = !isPhaseAdvance && _state.value.activeTimer != null
         val now = clock.nowEpochMillis()
         val timer = TimerEngine.start(kind = kind, durationSeconds = durationSeconds, nowEpochMillis = now, label = label)
         workoutRepository.saveActiveTimer(timer)
@@ -747,7 +868,8 @@ class FitStudyRootStateHolder(
         _state.update {
             it.copy(
                 activeTimer = timer,
-                activeTimerRemainingSeconds = durationSeconds
+                activeTimerRemainingSeconds = durationSeconds,
+                statusMessage = if (replacedExisting) TIMER_REPLACED_MESSAGE else it.statusMessage
             )
         }
     }
@@ -954,6 +1076,7 @@ class FitStudyRootStateHolder(
     }
 
     suspend fun startPomodoroFocus() {
+        val replacedExisting = _state.value.activeTimer != null
         val config = _state.value.pomodoroConfig
         val now = clock.nowEpochMillis()
         val timer = PomodoroEngine.startFocusTimer(config, now, "Pomodoro-Fokus (${config.focusMinutes} Min.)")
@@ -967,7 +1090,8 @@ class FitStudyRootStateHolder(
         _state.update {
             it.copy(
                 activeTimer = timer,
-                activeTimerRemainingSeconds = config.focusMinutes * 60
+                activeTimerRemainingSeconds = config.focusMinutes * 60,
+                statusMessage = if (replacedExisting) TIMER_REPLACED_MESSAGE else it.statusMessage
             )
         }
     }
@@ -999,7 +1123,7 @@ class FitStudyRootStateHolder(
             "Pomodoro-Pause ($nextMinutes Min.)"
         }
         _state.update { it.copy(completedPomodoroCycles = completed) }
-        startTimer(nextKind, label, nextMinutes * 60)
+        startTimer(nextKind, label, nextMinutes * 60, isPhaseAdvance = true)
     }
 
     // --- Profile & Body ---
@@ -1007,7 +1131,8 @@ class FitStudyRootStateHolder(
     suspend fun refreshProfileBody() {
         val today = clock.today()
         val measurements = bodyAndSleepRepository.listMeasurements()
-        val sleep = bodyAndSleepRepository.recentSleep(7)
+        val sleepWindowStartIso = today.minus(DatePeriod(days = 6)).toString()
+        val sleep = db.sleepDao().entriesBetween(sleepWindowStartIso, today.toString())
         val sleepTarget = _state.value.profile?.sleepTargetHours ?: 8.0
         val sleepDebt = SleepDebtCalculator.calculateDebt(sleep, sleepTarget)
         val pose = _state.value.selectedPhotoPose
@@ -1170,10 +1295,18 @@ class FitStudyRootStateHolder(
         val result = backupManager.restoreEncryptedBackup(passphrase, archiveBytes)
         when (result) {
             is RestoreResult.Success -> {
+                val restoredLockMode = parseLockMode(userProfileRepository.loadProfile()?.lockMode)
+                val lockWillRecover = restoredLockMode != AppLockMode.OFF &&
+                    !biometricPort.isBiometricAvailable()
                 initialize()
+                val baseMessage = "Backup erfolgreich wiederhergestellt (${result.manifest.fileCount} Dateien)."
                 _state.update {
                     it.copy(
-                        statusMessage = "Backup erfolgreich wiederhergestellt (${result.manifest.fileCount} Dateien).",
+                        statusMessage = if (lockWillRecover) {
+                            "$baseMessage $LOCK_DISABLED_WARNING"
+                        } else {
+                            baseMessage
+                        },
                         errorMessage = null
                     )
                 }
@@ -1193,6 +1326,10 @@ class FitStudyRootStateHolder(
     suspend fun exportAllJson(): String = CsvJsonExporter.exportAllJson(db)
 
     companion object {
+        const val LOCK_DISABLED_WARNING =
+            "App-Sperre wurde deaktiviert, weil keine Geräte-Sperre (PIN/Muster/Biometrie) mehr eingerichtet ist."
+        const val TIMER_REPLACED_MESSAGE = "Vorheriger Timer wurde ersetzt."
+
         fun parseLockMode(raw: String?): AppLockMode =
             raw?.let { name -> AppLockMode.entries.firstOrNull { it.name == name } }
                 ?: AppLockMode.OFF

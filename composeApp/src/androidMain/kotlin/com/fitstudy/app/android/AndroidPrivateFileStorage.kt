@@ -7,6 +7,9 @@ import com.fitstudy.shared.ports.PrivateFileCategory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 class AndroidPrivateFileStorage(
     private val rootDir: File
@@ -27,12 +30,32 @@ class AndroidPrivateFileStorage(
         if (!nomediaFile.exists()) {
             nomediaFile.createNewFile()
         }
-        targetFile.parentFile?.let { parent ->
-            if (!parent.exists()) {
-                parent.mkdirs()
-            }
+        val parentDir = targetFile.parentFile
+            ?: error("Target file has no parent directory.")
+        if (!parentDir.exists()) {
+            parentDir.mkdirs()
         }
-        targetFile.writeBytes(bytes)
+        val tempFile = File(parentDir, ".tmp_${targetFile.name}_${System.nanoTime()}")
+        try {
+            tempFile.writeBytes(bytes)
+            try {
+                Files.move(
+                    tempFile.toPath(),
+                    targetFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(
+                    tempFile.toPath(),
+                    targetFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+        } catch (err: Throwable) {
+            tempFile.delete()
+            throw err
+        }
         targetFile.name
     }
 

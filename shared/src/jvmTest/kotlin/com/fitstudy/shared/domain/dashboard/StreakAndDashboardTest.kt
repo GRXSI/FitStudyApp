@@ -305,8 +305,8 @@ class StreakAndDashboardTest {
             // 7-day PeriodOverview (Dec 10..Dec 16 = 7 days):
             // Workouts in Dec 10..16: Dec 10, Dec 12, Dec 14, Dec 16 -> 4
             // Study minutes in Dec 10..16: 90 + 45 + 75 -> 210
-            // Kcal in Dec 10..16: 370 + 1110 + 740 = 2220 -> avg = (2220 / 7.0).roundToInt() = 317
-            // Water in Dec 10..16: 1400 + 2100 = 3500 -> avg = 500
+            // Kcal in Dec 10..16: 370 + 1110 + 740 = 2220 across 3 logged days -> avg = 740
+            // Water in Dec 10..16: 1400 + 2100 = 3500 across 2 logged days -> avg = 1750
             // Sleep in Dec 10..16: (390 + 450 + 360) / 60.0 / 3 = 20.0 / 3.0 = 6.6667h
             val weeklyOverview = useCase.loadPeriodOverview(
                 startDate = LocalDate(2026, 12, 10),
@@ -316,8 +316,8 @@ class StreakAndDashboardTest {
             assertEquals(today, weeklyOverview.endDate)
             assertEquals(4, weeklyOverview.totalWorkouts)
             assertEquals(210, weeklyOverview.totalStudyMinutes)
-            assertEquals(317, weeklyOverview.avgDailyKcal)
-            assertEquals(500, weeklyOverview.avgDailyWaterMl)
+            assertEquals(740, weeklyOverview.avgDailyKcal)
+            assertEquals(1750, weeklyOverview.avgDailyWaterMl)
             assertEquals(20.0 / 3.0, weeklyOverview.avgSleepHours, 0.01)
 
             // 30-day Monthly Overview (Nov 17..Dec 16 = 30 days)
@@ -327,8 +327,8 @@ class StreakAndDashboardTest {
             )
             assertEquals(6, monthlyOverview.totalWorkouts)
             assertEquals(210, monthlyOverview.totalStudyMinutes)
-            assertEquals(74, monthlyOverview.avgDailyKcal) // 2220 / 30 = 74
-            assertEquals(117, monthlyOverview.avgDailyWaterMl) // 3500 / 30 = 116.67 -> 117
+            assertEquals(740, monthlyOverview.avgDailyKcal) // 2220 / 3 logged days = 740
+            assertEquals(1750, monthlyOverview.avgDailyWaterMl) // 3500 / 2 logged days = 1750
             assertEquals(7.5, monthlyOverview.avgSleepHours, 0.01)
 
             assertFailsWith<IllegalArgumentException> {

@@ -49,6 +49,8 @@ class IosAiVisionPortStub : AiVisionPort {
     override fun isAvailable(): Boolean = false
 
     override suspend fun recognizeFoods(imageBytes: ByteArray): List<RecognizedFoodCandidate> = emptyList()
+
+    override suspend fun extractRawText(imageBytes: ByteArray): String? = null
 }
 
 class IosTimerServicePortStub : TimerServicePort {

@@ -17,7 +17,6 @@ import com.fitstudy.shared.domain.study.StudyRepository
 import com.fitstudy.shared.domain.training.WorkoutRepository
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
-import kotlinx.datetime.daysUntil
 import kotlinx.datetime.minus
 import kotlin.math.roundToInt
 
@@ -86,17 +85,7 @@ class DashboardSummaryUseCase(
         val sleepTargetHours = profile?.sleepTargetHours ?: DEFAULT_SLEEP_TARGET_HOURS
         val todayIso = today.toString()
         val sleepWindowStartIso = today.minus(DatePeriod(days = SLEEP_WINDOW_DAYS - 1)).toString()
-        val boundedSleepEntries = db.sleepDao()
-            .entriesBetween(sleepWindowStartIso, todayIso)
-            .filter { it.durationMinutes >= 0 }
-            .groupBy { it.dateIso }
-            .values
-            .map { dayEntries ->
-                dayEntries.first().copy(
-                    id = dayEntries.maxOf { it.id },
-                    durationMinutes = dayEntries.sumOf { it.durationMinutes }
-                )
-            }
+        val boundedSleepEntries = db.sleepDao().entriesBetween(sleepWindowStartIso, todayIso)
         val sleepSummary = SleepDebtCalculator.calculateDebt(
             entries = boundedSleepEntries,
             targetHoursPerNight = sleepTargetHours
@@ -144,12 +133,13 @@ class DashboardSummaryUseCase(
 
         val startIso = startDate.toString()
         val endIso = endDate.toString()
-        val dayCount = startDate.daysUntil(endDate) + 1
 
         val totalWorkouts = db.workoutDao().countBetween(startIso, endIso)
         val totalStudyMinutes = db.studySessionDao().totalMinutesBetween(startIso, endIso)
         val totalKcal = db.mealLogDao().totalKcalBetween(startIso, endIso)
+        val mealLoggedDays = db.mealLogDao().loggedDaysCountBetween(startIso, endIso)
         val totalWaterMl = db.waterDao().totalBetween(startIso, endIso)
+        val waterLoggedDays = db.waterDao().loggedDaysCountBetween(startIso, endIso)
 
         val sleepEntries = db.sleepDao()
             .entriesBetween(startIso, endIso)
@@ -165,13 +155,24 @@ class DashboardSummaryUseCase(
             dailySleepMinutes.sumOf { it / MINUTES_PER_HOUR } / dailySleepMinutes.size
         }
 
+        val avgDailyKcal = if (mealLoggedDays == 0) {
+            0
+        } else {
+            (totalKcal.toDouble() / mealLoggedDays).roundToInt()
+        }
+        val avgDailyWaterMl = if (waterLoggedDays == 0) {
+            0
+        } else {
+            (totalWaterMl.toDouble() / waterLoggedDays).roundToInt()
+        }
+
         return PeriodOverview(
             startDate = startDate,
             endDate = endDate,
             totalWorkouts = totalWorkouts,
             totalStudyMinutes = totalStudyMinutes,
-            avgDailyKcal = (totalKcal.toDouble() / dayCount).roundToInt(),
-            avgDailyWaterMl = (totalWaterMl.toDouble() / dayCount).roundToInt(),
+            avgDailyKcal = avgDailyKcal,
+            avgDailyWaterMl = avgDailyWaterMl,
             avgSleepHours = avgSleepHours
         )
     }

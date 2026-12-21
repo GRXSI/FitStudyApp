@@ -2,6 +2,8 @@ package com.fitstudy.app.ui.profile
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,6 +45,7 @@ import com.fitstudy.shared.domain.profile.Sex
 import com.fitstudy.shared.domain.security.AppLockMode
 import kotlinx.datetime.LocalDate
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileBodyScreen(
     uiState: FitStudyUiState,
@@ -80,6 +83,7 @@ fun ProfileBodyScreen(
 
     var showExportDialog by remember { mutableStateOf(false) }
     var showRestoreDialog by remember { mutableStateOf(false) }
+    var photoPendingDelete by remember { mutableStateOf<ProgressPhotoEntity?>(null) }
 
     Column(
         modifier = modifier
@@ -274,7 +278,11 @@ fun ProfileBodyScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text("Fortschrittsfotos (Privater Tresor)", style = MaterialTheme.typography.titleMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     listOf(PhotoPose.FRONT, PhotoPose.SIDE, PhotoPose.BACK).forEach { pose ->
                         FilterChip(
                             selected = uiState.selectedPhotoPose == pose,
@@ -305,8 +313,10 @@ fun ProfileBodyScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("${photo.dateIso} · ${FitStudyRootStateHolder.poseLabel(uiState.selectedPhotoPose)}")
-                        TextButton(onClick = { onDeletePhoto(photo) }) { Text("Löschen") }
+                        val pose = PhotoPose.entries.firstOrNull { it.name == photo.pose }
+                            ?: uiState.selectedPhotoPose
+                        Text("${photo.dateIso} · ${FitStudyRootStateHolder.poseLabel(pose)}")
+                        TextButton(onClick = { photoPendingDelete = photo }) { Text("Löschen") }
                     }
                 }
                 Text(
@@ -324,7 +334,11 @@ fun ProfileBodyScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text("App-Sperre (Biometrie / PIN)", style = MaterialTheme.typography.titleMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     AppLockMode.entries.forEach { mode ->
                         FilterChip(
                             selected = uiState.lockMode == mode,
@@ -343,22 +357,30 @@ fun ProfileBodyScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text("Verschlüsseltes Backup & Datenexport", style = MaterialTheme.typography.titleMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { showExportDialog = true }, modifier = Modifier.weight(1f)) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Button(onClick = { showExportDialog = true }) {
                         Text("Backup sichern")
                     }
-                    OutlinedButton(onClick = { showRestoreDialog = true }, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(onClick = { showRestoreDialog = true }) {
                         Text("Backup laden")
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = onExportNutritionCsv, modifier = Modifier.weight(1f)) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(onClick = onExportNutritionCsv) {
                         Text("Ern. CSV")
                     }
-                    OutlinedButton(onClick = onExportWorkoutsCsv, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(onClick = onExportWorkoutsCsv) {
                         Text("Train. CSV")
                     }
-                    OutlinedButton(onClick = onExportAllJson, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(onClick = onExportAllJson) {
                         Text("JSON")
                     }
                 }
@@ -406,6 +428,33 @@ fun ProfileBodyScreen(
             onConfirm = { pass ->
                 showRestoreDialog = false
                 onRestoreEncryptedBackup(pass)
+            }
+        )
+    }
+
+    photoPendingDelete?.let { photo ->
+        val pose = PhotoPose.entries.firstOrNull { it.name == photo.pose }
+            ?: uiState.selectedPhotoPose
+        AlertDialog(
+            onDismissRequest = { photoPendingDelete = null },
+            title = { Text("Foto dauerhaft löschen?") },
+            text = {
+                Text(
+                    "Das Foto vom ${photo.dateIso} (${FitStudyRootStateHolder.poseLabel(pose)}) wird unwiderruflich aus dem privaten Tresor gelöscht."
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    photoPendingDelete = null
+                    onDeletePhoto(photo)
+                }) {
+                    Text("Löschen")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { photoPendingDelete = null }) {
+                    Text("Abbrechen")
+                }
             }
         )
     }

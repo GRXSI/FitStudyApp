@@ -41,6 +41,7 @@ fun FitStudyApp(
     onOpenGhostCamera: (PhotoPose, ByteArray?) -> Unit = { _, _ -> },
     onRequestScanLabel: () -> Unit = {},
     onWaterReminderChanged: (Boolean) -> Unit = {},
+    onTimerStarted: () -> Unit = {},
     onExportEncryptedBackup: (String) -> Unit = {},
     onRestoreEncryptedBackup: (String) -> Unit = {},
     onExportNutritionCsv: () -> Unit = {},
@@ -198,10 +199,14 @@ fun FitStudyApp(
                                     scope.launch { stateHolder.saveWorkoutSession(title, duration, distance, notes) }
                                 },
                                 onStartTimer = { kind, label, secs ->
+                                    onTimerStarted()
                                     scope.launch { stateHolder.startTimer(kind, label, secs) }
                                 },
                                 onPauseTimer = { scope.launch { stateHolder.pauseActiveTimer() } },
-                                onResumeTimer = { scope.launch { stateHolder.resumeActiveTimer() } },
+                                onResumeTimer = {
+                                    onTimerStarted()
+                                    scope.launch { stateHolder.resumeActiveTimer() }
+                                },
                                 onCancelTimer = { scope.launch { stateHolder.cancelActiveTimer() } },
                                 onSaveRecoveryCheck = { soreness, stress, energy, notes ->
                                     scope.launch { stateHolder.saveRecoveryCheck(soreness, stress, energy, notes) }
@@ -211,10 +216,19 @@ fun FitStudyApp(
                             AppTab.STUDY -> StudyScreen(
                                 uiState = uiState,
                                 onSelectPomodoroPreset = stateHolder::selectPomodoroPreset,
-                                onStartPomodoro = { scope.launch { stateHolder.startPomodoroFocus() } },
+                                onStartPomodoro = {
+                                    onTimerStarted()
+                                    scope.launch { stateHolder.startPomodoroFocus() }
+                                },
                                 onPauseTimer = { scope.launch { stateHolder.pauseActiveTimer() } },
-                                onResumeTimer = { scope.launch { stateHolder.resumeActiveTimer() } },
-                                onAdvancePomodoroPhase = { scope.launch { stateHolder.advancePomodoroPhase() } },
+                                onResumeTimer = {
+                                    onTimerStarted()
+                                    scope.launch { stateHolder.resumeActiveTimer() }
+                                },
+                                onAdvancePomodoroPhase = {
+                                    onTimerStarted()
+                                    scope.launch { stateHolder.advancePomodoroPhase() }
+                                },
                                 onCancelTimer = { scope.launch { stateHolder.cancelActiveTimer() } },
                                 onOpenFolder = { id -> scope.launch { stateHolder.openFolder(id) } },
                                 onNavigateFolderUp = { scope.launch { stateHolder.navigateFolderUp() } },

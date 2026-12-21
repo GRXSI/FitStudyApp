@@ -2,6 +2,8 @@ package com.fitstudy.app.ui.training
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,6 +43,7 @@ import com.fitstudy.shared.domain.training.WorkoutType
 import com.fitstudy.shared.ports.TimerKind
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TrainingScreen(
     uiState: FitStudyUiState,
@@ -83,7 +86,11 @@ fun TrainingScreen(
         Text("Training", style = MaterialTheme.typography.headlineMedium)
 
         // Trainingsart
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             listOf(
                 WorkoutType.STRENGTH,
                 WorkoutType.BODYWEIGHT,
@@ -114,7 +121,11 @@ fun TrainingScreen(
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         if (timer.pausedRemainingSeconds == null) {
                             OutlinedButton(onClick = onPauseTimer) { Text("Pause") }
                         } else {
@@ -123,7 +134,11 @@ fun TrainingScreen(
                         OutlinedButton(onClick = onCancelTimer) { Text("Stopp") }
                     }
                 } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         OutlinedButton(onClick = { onStartTimer(TimerKind.WORKOUT_WARMUP, "Warm-up", 300) }) {
                             Text("Warm-up 5m")
                         }
@@ -175,7 +190,11 @@ fun TrainingScreen(
                 setInputError?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Button(
                         onClick = {
                             val ex = activeExercise
@@ -190,8 +209,7 @@ fun TrainingScreen(
                                     onAddDraftSet(ex, weight, reps, false)
                                 }
                             }
-                        },
-                        modifier = Modifier.weight(1f)
+                        }
                     ) {
                         Text("+ Arbeitssatz")
                     }
@@ -209,8 +227,7 @@ fun TrainingScreen(
                                     onAddDraftSet(ex, weight, reps, true)
                                 }
                             }
-                        },
-                        modifier = Modifier.weight(1f)
+                        }
                     ) {
                         Text("+ Warm-up")
                     }

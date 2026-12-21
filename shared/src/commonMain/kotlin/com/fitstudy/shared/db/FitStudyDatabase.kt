@@ -531,6 +531,9 @@ interface MealLogDao {
     @Query("SELECT COALESCE(SUM(kcal), 0) FROM meal_logs WHERE dateIso BETWEEN :startDateIso AND :endDateIso")
     suspend fun totalKcalBetween(startDateIso: String, endDateIso: String): Int
 
+    @Query("SELECT COUNT(DISTINCT dateIso) FROM meal_logs WHERE dateIso BETWEEN :startDateIso AND :endDateIso")
+    suspend fun loggedDaysCountBetween(startDateIso: String, endDateIso: String): Int
+
     @Insert
     suspend fun insert(entry: MealLogEntity): Long
 
@@ -560,6 +563,9 @@ interface WaterDao {
 
     @Query("SELECT COALESCE(SUM(amountMl), 0) FROM water_logs WHERE dateIso BETWEEN :startDateIso AND :endDateIso")
     suspend fun totalBetween(startDateIso: String, endDateIso: String): Int
+
+    @Query("SELECT COUNT(DISTINCT dateIso) FROM water_logs WHERE dateIso BETWEEN :startDateIso AND :endDateIso")
+    suspend fun loggedDaysCountBetween(startDateIso: String, endDateIso: String): Int
 
     @Query("SELECT * FROM water_logs WHERE dateIso = :dateIso ORDER BY loggedAtEpochMillis ASC")
     suspend fun entriesForDate(dateIso: String): List<WaterLogEntity>
@@ -1325,6 +1331,43 @@ internal fun installFts5Schema(connection: SQLiteConnection) {
             INSERT INTO search_index_fts(entity_type, entity_id, title, body)
             VALUES ('FOOD', new.id, new.name, COALESCE(new.barcode, '') || ' ' || new.sourceAttribution);
         END
+        """.trimIndent()
+    )
+
+    // Recipe triggers
+    connection.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_recipes_ai AFTER INSERT ON recipes BEGIN
+            INSERT INTO search_index_fts(entity_type, entity_id, title, body)
+            VALUES ('RECIPE', new.id, new.name, new.notes);
+        END
+        """.trimIndent()
+    )
+    connection.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_recipes_ad AFTER DELETE ON recipes BEGIN
+            DELETE FROM search_index_fts WHERE entity_type = 'RECIPE' AND entity_id = old.id;
+        END
+        """.trimIndent()
+    )
+    connection.execSQL(
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_recipes_au AFTER UPDATE ON recipes BEGIN
+            DELETE FROM search_index_fts WHERE entity_type = 'RECIPE' AND entity_id = old.id;
+            INSERT INTO search_index_fts(entity_type, entity_id, title, body)
+            VALUES ('RECIPE', new.id, new.name, new.notes);
+        END
+        """.trimIndent()
+    )
+    connection.execSQL(
+        """
+        INSERT INTO search_index_fts(entity_type, entity_id, title, body)
+        SELECT 'RECIPE', r.id, r.name, r.notes
+        FROM recipes r
+        WHERE NOT EXISTS (
+            SELECT 1 FROM search_index_fts s
+            WHERE s.entity_type = 'RECIPE' AND s.entity_id = r.id
+        )
         """.trimIndent()
     )
 

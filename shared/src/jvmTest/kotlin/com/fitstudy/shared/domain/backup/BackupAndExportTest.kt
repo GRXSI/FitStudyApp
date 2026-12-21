@@ -779,4 +779,43 @@ class BackupAndExportTest {
             db.close()
         }
     }
+
+    @Test
+    fun csvExporter_neutralizesFormulaInjectionWithoutManglingNegativeNumbers() = runTest {
+        assertEquals("'=SUM(A1:A2)", CsvJsonExporter.escapeCsvField("=SUM(A1:A2)"))
+        assertEquals("'+1+1", CsvJsonExporter.escapeCsvField("+1+1"))
+        assertEquals("'-cmd", CsvJsonExporter.escapeCsvField("-cmd"))
+        assertEquals("\"'@SUM(1,2)\"", CsvJsonExporter.escapeCsvField("@SUM(1,2)"))
+        assertEquals("'\t=1+1", CsvJsonExporter.escapeCsvField("\t=1+1"))
+        assertEquals("\"'\r=1+1\"", CsvJsonExporter.escapeCsvField("\r=1+1"))
+        assertEquals("\"'=1+1,\"\"x\"\"\"", CsvJsonExporter.escapeCsvField("=1+1,\"x\""))
+        assertEquals("-12.5", CsvJsonExporter.numericCsvField(-12.5))
+        assertEquals("", CsvJsonExporter.numericCsvField(null))
+
+        val db = buildFitStudyDatabase(Room.inMemoryDatabaseBuilder<FitStudyDatabase>())
+        try {
+            db.mealLogDao().insert(
+                MealLogEntity(
+                    dateIso = "2026-12-21",
+                    mealSlot = "SNACK",
+                    displayName = "=HYPERLINK(\"https://evil.example\",\"Click\")",
+                    amount = 100.0,
+                    unit = "g",
+                    gramsResolved = 100.0,
+                    kcal = 150,
+                    proteinG = 5.0,
+                    carbsG = 20.0,
+                    fatG = 5.0,
+                    loggedAtEpochMillis = 1_700_000_000_000L
+                )
+            )
+            val lines = CsvJsonExporter.exportNutritionCsv(db).trimEnd().lines()
+            assertEquals(
+                """2026-12-21,"'=HYPERLINK(""https://evil.example"",""Click"")",150,5.0,20.0,5.0""",
+                lines[1]
+            )
+        } finally {
+            db.close()
+        }
+    }
 }

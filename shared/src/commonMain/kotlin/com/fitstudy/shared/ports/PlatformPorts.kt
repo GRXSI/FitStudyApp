@@ -56,6 +56,7 @@ interface FileStoragePort {
 interface AiVisionPort {
     fun isAvailable(): Boolean
     suspend fun recognizeFoods(imageBytes: ByteArray): List<RecognizedFoodCandidate>
+    suspend fun extractRawText(imageBytes: ByteArray): String?
 }
 
 interface TimerServicePort {

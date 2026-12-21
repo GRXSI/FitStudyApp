@@ -3,6 +3,7 @@ package com.fitstudy.app.android
 import android.content.Context
 import androidx.fragment.app.FragmentActivity
 import androidx.room.Room
+import com.fitstudy.app.ui.WaterReminderStateStore
 import com.fitstudy.shared.db.FitStudyDatabase
 import com.fitstudy.shared.db.buildFitStudyDatabase
 import com.fitstudy.shared.ports.AiVisionPort
@@ -56,4 +57,16 @@ fun androidPlatformModule(
     single<BackupCryptoPort> {
         AndroidAesZipBackupCrypto()
     }
+    single<WaterReminderStateStore> {
+        val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        object : WaterReminderStateStore {
+            override fun isEnabled(): Boolean = prefs.getBoolean(KEY_WATER_REMINDER_ENABLED, false)
+            override fun setEnabled(enabled: Boolean) {
+                prefs.edit().putBoolean(KEY_WATER_REMINDER_ENABLED, enabled).apply()
+            }
+        }
+    }
 }
+
+private const val PREFS_NAME = "fitstudy_prefs"
+private const val KEY_WATER_REMINDER_ENABLED = "water_reminder_enabled"

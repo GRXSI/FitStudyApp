@@ -224,6 +224,30 @@ class BodyAndSleepTest {
     }
 
     @Test
+    fun sleepDebtCalculator_sumsMultipleEntriesOnSameDateIntoOneNight() {
+        val entries = listOf(
+            // Oldest 8th distinct date -> must be excluded after grouping
+            SleepEntryEntity(id = 1L, dateIso = "2026-12-13", durationMinutes = 180),
+            // 7 distinct nights (Dec 14..Dec 20), with Dec 20 split into main sleep + nap (390 + 90 = 480m)
+            SleepEntryEntity(id = 2L, dateIso = "2026-12-14", durationMinutes = 480),
+            SleepEntryEntity(id = 3L, dateIso = "2026-12-15", durationMinutes = 480),
+            SleepEntryEntity(id = 4L, dateIso = "2026-12-16", durationMinutes = 480),
+            SleepEntryEntity(id = 5L, dateIso = "2026-12-17", durationMinutes = 480),
+            SleepEntryEntity(id = 6L, dateIso = "2026-12-18", durationMinutes = 480),
+            SleepEntryEntity(id = 7L, dateIso = "2026-12-19", durationMinutes = 480),
+            SleepEntryEntity(id = 8L, dateIso = "2026-12-20", durationMinutes = 390),
+            SleepEntryEntity(id = 9L, dateIso = "2026-12-20", durationMinutes = 90)
+        )
+        val summary = SleepDebtCalculator.calculateDebt(
+            entries = entries,
+            targetHoursPerNight = 8.0
+        )
+        assertEquals(8.0, summary.avgHoursLast7Days, 1e-6)
+        assertEquals(0.0, summary.deficitHours, 1e-6)
+        assertFalse(summary.needsMoreSleep)
+    }
+
+    @Test
     fun progressPhotoRepository_storesBytesStrictlyViaPrivateStoragePort() = runTest {
         val db = buildFitStudyDatabase(Room.inMemoryDatabaseBuilder<FitStudyDatabase>())
         val storage = FakeFileStoragePort()

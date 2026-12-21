@@ -8,6 +8,8 @@ import com.fitstudy.app.ios.IosBiometricPortStub
 import com.fitstudy.app.ios.IosFileStoragePortStub
 import com.fitstudy.app.ios.IosTimerServicePortStub
 import com.fitstudy.app.ui.FitStudyRootStateHolder
+import com.fitstudy.app.ui.InMemoryWaterReminderStateStore
+import com.fitstudy.app.ui.WaterReminderStateStore
 import com.fitstudy.shared.db.FitStudyDatabase
 import com.fitstudy.shared.db.buildFitStudyDatabase
 import androidx.room.Room
@@ -44,6 +46,7 @@ private fun ensureIosKoinStarted(): FitStudyRootStateHolder {
                 single<com.fitstudy.shared.ports.AiVisionPort> { IosAiVisionPortStub() }
                 single<com.fitstudy.shared.ports.TimerServicePort> { IosTimerServicePortStub() }
                 single<com.fitstudy.shared.ports.BackupCryptoPort> { IosBackupCryptoPortStub() }
+                single<WaterReminderStateStore> { InMemoryWaterReminderStateStore() }
             }
         )
     }.koin

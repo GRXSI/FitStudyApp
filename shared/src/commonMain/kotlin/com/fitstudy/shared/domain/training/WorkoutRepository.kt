@@ -189,8 +189,9 @@ class WorkoutRepository(
         val entity = db.activeTimerDao().getById(ACTIVE_TIMER_ID)
             ?: db.activeTimerDao().getAll().firstOrNull()
             ?: return null
+        val kind = TimerKind.entries.firstOrNull { it.name == entity.kind } ?: return null
         return ActiveTimerState(
-            kind = TimerKind.valueOf(entity.kind),
+            kind = kind,
             endEpochMillis = entity.targetEndEpochMillis,
             pausedRemainingSeconds = entity.pausedRemainingSeconds,
             label = entity.label

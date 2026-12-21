@@ -2,9 +2,9 @@ package com.fitstudy.app.android
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -22,12 +24,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import com.fitstudy.app.FitStudyApp
 import com.fitstudy.app.di.fitStudyAppModule
 import com.fitstudy.app.ui.FitStudyRootStateHolder
 import com.fitstudy.shared.domain.body.PhotoPose
+import com.fitstudy.shared.domain.security.AppLockMode
+import com.fitstudy.shared.domain.security.AppTab
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -35,13 +40,16 @@ import kotlinx.coroutines.withContext
 import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.InputStream
 
 class MainActivity : FragmentActivity() {
 
     private lateinit var stateHolder: FitStudyRootStateHolder
     private lateinit var activityHolder: ActiveActivityHolder
 
-    private var pendingExportBytes: ByteArray? = null
+    private var pendingExportFilePath: String? = null
+    private var pendingScanFilePath: String? = null
     private var pendingRestorePassphrase: String? = null
 
     private var ghostCameraActive by mutableStateOf(false)
@@ -59,19 +67,28 @@ class MainActivity : FragmentActivity() {
     private val createDocumentLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("*/*")
     ) { uri ->
-        val bytes = pendingExportBytes
-        pendingExportBytes = null
-        if (uri == null || bytes == null) return@registerForActivityResult
+        val stagedFile = pendingExportFilePath?.let(::File)
+        pendingExportFilePath = null
+        if (uri == null || stagedFile == null || !stagedFile.exists()) {
+            stagedFile?.delete()
+            return@registerForActivityResult
+        }
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val stream = contentResolver.openOutputStream(uri)
                     ?: error("Ziel-Datei konnte nicht geöffnet werden.")
-                stream.use { it.write(bytes) }
+                stream.use { output ->
+                    stagedFile.inputStream().use { input ->
+                        input.copyTo(output)
+                    }
+                }
                 stateHolder.reportStatus("Export erfolgreich gespeichert.")
             } catch (ce: CancellationException) {
                 throw ce
             } catch (err: Exception) {
                 stateHolder.reportError(err.message ?: "Export fehlgeschlagen.")
+            } finally {
+                stagedFile.delete()
             }
         }
     }
@@ -83,36 +100,86 @@ class MainActivity : FragmentActivity() {
         pendingRestorePassphrase = null
         if (uri == null || passphrase.isNullOrEmpty()) return@registerForActivityResult
         lifecycleScope.launch(Dispatchers.IO) {
-            val bytes = try {
-                contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            val readResult = try {
+                contentResolver.openInputStream(uri)?.use { stream ->
+                    readStreamBounded(stream, MAX_BACKUP_IMPORT_BYTES)
+                } ?: BoundedReadResult.Error
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Exception) {
-                null
+                BoundedReadResult.Error
             }
-            if (bytes == null || bytes.isEmpty()) {
-                stateHolder.reportError("Backup-Datei konnte nicht gelesen werden.")
-                return@launch
+            when (readResult) {
+                BoundedReadResult.TooLarge -> {
+                    stateHolder.reportError("Backup-Datei ist zu groß (max. 64 MB).")
+                }
+
+                BoundedReadResult.Error -> {
+                    stateHolder.reportError("Backup-Datei konnte nicht gelesen werden.")
+                }
+
+                is BoundedReadResult.Success -> {
+                    if (readResult.bytes.isEmpty()) {
+                        stateHolder.reportError("Backup-Datei konnte nicht gelesen werden.")
+                        return@launch
+                    }
+                    stateHolder.restoreEncryptedBackup(passphrase, readResult.bytes)
+                }
             }
-            stateHolder.restoreEncryptedBackup(passphrase, bytes)
         }
     }
 
     private val scanLabelLauncher = registerForActivityResult(
-        ActivityResultContracts.TakePicturePreview()
-    ) { bitmap: Bitmap? ->
-        if (bitmap == null) return@registerForActivityResult
+        ActivityResultContracts.TakePicture()
+    ) { success: Boolean ->
+        val tempFile = pendingScanFilePath?.let(::File)
+            ?: File(File(cacheDir, EXPORTS_DIR_NAME), SCAN_TEMP_FILE_NAME)
+        pendingScanFilePath = null
+        if (!success) {
+            tempFile.delete()
+            return@registerForActivityResult
+        }
         lifecycleScope.launch(Dispatchers.IO) {
-            val jpegBytes = ByteArrayOutputStream().use { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
-                out.toByteArray()
+            try {
+                if (!tempFile.exists() || !tempFile.isFile) {
+                    stateHolder.reportError("Aufgenommenes Foto konnte nicht geladen werden.")
+                    return@launch
+                }
+                val readResult = tempFile.inputStream().use { stream ->
+                    readStreamBounded(stream, MAX_SCAN_IMAGE_BYTES)
+                }
+                when (readResult) {
+                    BoundedReadResult.TooLarge -> {
+                        stateHolder.reportError("Aufgenommenes Foto ist zu groß (max. 16 MB).")
+                    }
+
+                    BoundedReadResult.Error -> {
+                        stateHolder.reportError("Aufgenommenes Foto konnte nicht gelesen werden.")
+                    }
+
+                    is BoundedReadResult.Success -> {
+                        if (readResult.bytes.isEmpty()) {
+                            stateHolder.reportError("Aufgenommenes Foto ist leer.")
+                            return@launch
+                        }
+                        stateHolder.scanImageForNutrition(readResult.bytes)
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Exception) {
+                stateHolder.reportError(err.message ?: "Scan fehlgeschlagen.")
+            } finally {
+                tempFile.delete()
             }
-            stateHolder.scanImageForNutrition(jpegBytes)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        pendingExportFilePath = savedInstanceState?.getString(KEY_PENDING_EXPORT_PATH)
+        pendingScanFilePath = savedInstanceState?.getString(KEY_PENDING_SCAN_PATH)
 
         val koin = GlobalContext.getOrNull() ?: startKoin {
             modules(
@@ -128,9 +195,19 @@ class MainActivity : FragmentActivity() {
         activityHolder.set(this)
         stateHolder = koin.get()
 
-        requestNotificationPermissionIfNeeded()
-
         setContent {
+            val uiState by stateHolder.state.collectAsState()
+            val shouldSecureWindow = ghostCameraActive ||
+                uiState.selectedTab == AppTab.PROFILE_BODY ||
+                uiState.lockMode != AppLockMode.OFF
+            LaunchedEffect(shouldSecureWindow) {
+                if (shouldSecureWindow) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+
             Box(modifier = Modifier.fillMaxSize()) {
                 FitStudyApp(
                     stateHolder = stateHolder,
@@ -150,13 +227,15 @@ class MainActivity : FragmentActivity() {
                             WaterReminderWorker.cancel(applicationContext)
                         }
                     },
+                    onTimerStarted = {
+                        requestNotificationPermissionIfNeeded()
+                    },
                     onExportEncryptedBackup = { passphrase ->
                         lifecycleScope.launch {
                             val bytes = withContext(Dispatchers.IO) {
                                 stateHolder.exportEncryptedBackup(passphrase)
                             } ?: return@launch
-                            pendingExportBytes = bytes
-                            createDocumentLauncher.launch("fitstudy-backup.fsbk")
+                            launchStagedExport("fitstudy-backup.fsbk", bytes)
                         }
                     },
                     onRestoreEncryptedBackup = { passphrase ->
@@ -166,27 +245,24 @@ class MainActivity : FragmentActivity() {
                     onExportNutritionCsv = {
                         lifecycleScope.launch {
                             val csv = withContext(Dispatchers.IO) { stateHolder.exportNutritionCsv() }
-                            pendingExportBytes = csv.encodeToByteArray()
-                            createDocumentLauncher.launch("fitstudy-ernaehrung.csv")
+                            launchStagedExport("fitstudy-ernaehrung.csv", csv.encodeToByteArray())
                         }
                     },
                     onExportWorkoutsCsv = {
                         lifecycleScope.launch {
                             val csv = withContext(Dispatchers.IO) { stateHolder.exportWorkoutsCsv() }
-                            pendingExportBytes = csv.encodeToByteArray()
-                            createDocumentLauncher.launch("fitstudy-training.csv")
+                            launchStagedExport("fitstudy-training.csv", csv.encodeToByteArray())
                         }
                     },
                     onExportAllJson = {
                         lifecycleScope.launch {
                             val json = withContext(Dispatchers.IO) { stateHolder.exportAllJson() }
-                            pendingExportBytes = json.encodeToByteArray()
-                            createDocumentLauncher.launch("fitstudy-export.json")
+                            launchStagedExport("fitstudy-export.json", json.encodeToByteArray())
                         }
                     }
                 )
 
-                if (ghostCameraActive) {
+                if (ghostCameraActive && !uiState.showLockGate) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -197,6 +273,7 @@ class MainActivity : FragmentActivity() {
                             previousPhotoBytes = ghostOverlayBytes,
                             onCaptured = { bytes ->
                                 ghostCameraActive = false
+                                ghostOverlayBytes = null
                                 lifecycleScope.launch {
                                     stateHolder.saveProgressPhoto(
                                         pose = ghostCameraPose,
@@ -209,7 +286,10 @@ class MainActivity : FragmentActivity() {
                             }
                         )
                         OutlinedButton(
-                            onClick = { ghostCameraActive = false },
+                            onClick = {
+                                ghostCameraActive = false
+                                ghostOverlayBytes = null
+                            },
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(16.dp)
@@ -222,10 +302,22 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_PENDING_EXPORT_PATH, pendingExportFilePath)
+        outState.putString(KEY_PENDING_SCAN_PATH, pendingScanFilePath)
+    }
+
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) {
-            stateHolder.onAppBackgrounded()
+            ghostCameraActive = false
+            ghostOverlayBytes = null
+            if (::stateHolder.isInitialized) {
+                lifecycleScope.launch(Dispatchers.Main.immediate) {
+                    stateHolder.onAppBackgrounded()
+                }
+            }
         }
     }
 
@@ -252,7 +344,7 @@ class MainActivity : FragmentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            scanLabelLauncher.launch(null)
+            launchFullResolutionLabelScan()
         } else {
             stateHolder.reportError("Kamerazugriff wird zum Scannen benötigt.")
         }
@@ -264,9 +356,72 @@ class MainActivity : FragmentActivity() {
             Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
         if (granted) {
-            scanLabelLauncher.launch(null)
+            launchFullResolutionLabelScan()
         } else {
             cameraForLabelLauncher.launch(Manifest.permission.CAMERA)
         }
+    }
+
+    private fun launchFullResolutionLabelScan() {
+        val exportsDir = File(cacheDir, EXPORTS_DIR_NAME).apply { mkdirs() }
+        val tempFile = File(exportsDir, SCAN_TEMP_FILE_NAME)
+        if (tempFile.exists()) {
+            tempFile.delete()
+        }
+        pendingScanFilePath = tempFile.absolutePath
+        val uri = FileProvider.getUriForFile(
+            this,
+            "${packageName}.fileprovider",
+            tempFile
+        )
+        scanLabelLauncher.launch(uri)
+    }
+
+    private suspend fun launchStagedExport(suggestedFileName: String, bytes: ByteArray) {
+        val stagedFile = try {
+            withContext(Dispatchers.IO) {
+                val exportsDir = File(cacheDir, EXPORTS_DIR_NAME).apply { mkdirs() }
+                val file = File(exportsDir, EXPORT_TEMP_FILE_NAME)
+                file.writeBytes(bytes)
+                file
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (err: Exception) {
+            stateHolder.reportError(err.message ?: "Export konnte nicht vorbereitet werden.")
+            return
+        }
+        pendingExportFilePath = stagedFile.absolutePath
+        createDocumentLauncher.launch(suggestedFileName)
+    }
+
+    private sealed interface BoundedReadResult {
+        data class Success(val bytes: ByteArray) : BoundedReadResult
+        data object TooLarge : BoundedReadResult
+        data object Error : BoundedReadResult
+    }
+
+    private fun readStreamBounded(input: InputStream, maxBytes: Long): BoundedReadResult {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read == -1) break
+            total += read
+            if (total > maxBytes) return BoundedReadResult.TooLarge
+            out.write(buffer, 0, read)
+        }
+        return BoundedReadResult.Success(out.toByteArray())
+    }
+
+    private companion object {
+        const val EXPORTS_DIR_NAME = "exports"
+        const val SCAN_TEMP_FILE_NAME = "scan_temp.jpg"
+        const val EXPORT_TEMP_FILE_NAME = "pending_export.tmp"
+        const val MAX_SCAN_IMAGE_BYTES = 16L * 1024L * 1024L
+        const val MAX_BACKUP_IMPORT_BYTES = 64L * 1024L * 1024L
+        const val KEY_PENDING_EXPORT_PATH = "pending_export_file_path"
+        const val KEY_PENDING_SCAN_PATH = "pending_scan_file_path"
     }
 }

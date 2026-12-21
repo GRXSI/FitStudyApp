@@ -3,6 +3,8 @@ package com.fitstudy.app.ui.nutrition
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,6 +42,7 @@ import kotlin.math.roundToInt
 
 private val MEAL_SLOTS = listOf("FRÜHSTÜCK", "MITTAG", "ABEND", "SNACK")
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NutritionScreen(
     uiState: FitStudyUiState,
@@ -79,13 +82,16 @@ fun NutritionScreen(
                     text = "${uiState.dailyMacros.kcal} kcal · E ${uiState.dailyMacros.proteinGrams.roundToInt()} g · KH ${uiState.dailyMacros.carbsGrams.roundToInt()} g · F ${uiState.dailyMacros.fatGrams.roundToInt()} g",
                     style = MaterialTheme.typography.titleMedium
                 )
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text("Wasser: ${uiState.dailyWaterMl} ml")
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Wasser: ${uiState.dailyWaterMl} ml",
+                        modifier = Modifier.align(Alignment.CenterVertically)
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedButton(onClick = { onAddWater(250) }) { Text("+250") }
                         OutlinedButton(onClick = { onAddWater(500) }) { Text("+500") }
                     }
@@ -105,7 +111,11 @@ fun NutritionScreen(
         }
 
         // Mahlzeit-Slot
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             MEAL_SLOTS.forEach { slot ->
                 FilterChip(
                     selected = selectedSlot == slot,
@@ -138,11 +148,15 @@ fun NutritionScreen(
                         Text("Suchen")
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onRequestScanLabel, modifier = Modifier.weight(1f)) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(onClick = onRequestScanLabel) {
                         Text("Etikett / Barcode scannen")
                     }
-                    OutlinedButton(onClick = { showManualDialog = true }, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(onClick = { showManualDialog = true }) {
                         Text("+ Manuell")
                     }
                 }
@@ -282,6 +296,7 @@ fun NutritionScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LogFoodDialog(
     food: FoodItemEntity,
@@ -312,7 +327,10 @@ private fun LogFoodDialog(
                 error?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     FilterChip(
                         selected = unit == CanonicalUnit.GRAM,
                         onClick = { unit = CanonicalUnit.GRAM },
@@ -362,10 +380,10 @@ private fun ManualFoodDialog(
     onConfirm: (String, Int, Double, Double, Double, Double) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
-    var kcal by remember { mutableStateOf(initialKcal.ifBlank { "200" }) }
-    var protein by remember { mutableStateOf(initialProtein.ifBlank { "10" }) }
-    var carbs by remember { mutableStateOf(initialCarbs.ifBlank { "20" }) }
-    var fat by remember { mutableStateOf(initialFat.ifBlank { "5" }) }
+    var kcal by remember { mutableStateOf(initialKcal) }
+    var protein by remember { mutableStateOf(initialProtein) }
+    var carbs by remember { mutableStateOf(initialCarbs) }
+    var fat by remember { mutableStateOf(initialFat) }
     var grams by remember { mutableStateOf("100") }
     var error by remember { mutableStateOf<String?>(null) }
 

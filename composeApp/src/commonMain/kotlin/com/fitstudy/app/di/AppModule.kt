@@ -68,7 +68,8 @@ val fitStudyAppModule = module {
             progressPhotoRepository = get(),
             studyRepository = get(),
             backupManager = get(),
-            dashboardSummaryUseCase = get()
+            dashboardSummaryUseCase = get(),
+            waterReminderStateStore = get()
         )
     }
 }

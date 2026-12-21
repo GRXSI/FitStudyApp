@@ -2,6 +2,8 @@ package com.fitstudy.app.ui.onboarding
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,6 +38,7 @@ import com.fitstudy.shared.domain.profile.GoalType
 import com.fitstudy.shared.domain.profile.Sex
 import com.fitstudy.shared.domain.profile.UserProfile
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OnboardingScreen(
     errorMessage: String?,
@@ -87,7 +90,11 @@ fun OnboardingScreen(
             )
 
             Text("Geschlecht", style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 FilterChip(
                     selected = selectedSex == Sex.MALE,
                     onClick = { selectedSex = Sex.MALE },
@@ -123,35 +130,39 @@ fun OnboardingScreen(
             }
 
             Text("Aktivitätslevel", style = MaterialTheme.typography.labelLarge)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = activityLevel == ActivityLevel.SEDENTARY,
-                        onClick = { activityLevel = ActivityLevel.SEDENTARY },
-                        label = { Text("Wenig") }
-                    )
-                    FilterChip(
-                        selected = activityLevel == ActivityLevel.LIGHT,
-                        onClick = { activityLevel = ActivityLevel.LIGHT },
-                        label = { Text("Leicht") }
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = activityLevel == ActivityLevel.MODERATE,
-                        onClick = { activityLevel = ActivityLevel.MODERATE },
-                        label = { Text("Mittel") }
-                    )
-                    FilterChip(
-                        selected = activityLevel == ActivityLevel.ACTIVE,
-                        onClick = { activityLevel = ActivityLevel.ACTIVE },
-                        label = { Text("Aktiv") }
-                    )
-                }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    selected = activityLevel == ActivityLevel.SEDENTARY,
+                    onClick = { activityLevel = ActivityLevel.SEDENTARY },
+                    label = { Text("Wenig") }
+                )
+                FilterChip(
+                    selected = activityLevel == ActivityLevel.LIGHT,
+                    onClick = { activityLevel = ActivityLevel.LIGHT },
+                    label = { Text("Leicht") }
+                )
+                FilterChip(
+                    selected = activityLevel == ActivityLevel.MODERATE,
+                    onClick = { activityLevel = ActivityLevel.MODERATE },
+                    label = { Text("Mittel") }
+                )
+                FilterChip(
+                    selected = activityLevel == ActivityLevel.ACTIVE,
+                    onClick = { activityLevel = ActivityLevel.ACTIVE },
+                    label = { Text("Aktiv") }
+                )
             }
 
             Text("Ziel", style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 FilterChip(
                     selected = goal == GoalType.LOSE,
                     onClick = { goal = GoalType.LOSE },

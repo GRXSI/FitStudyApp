@@ -3,6 +3,7 @@ package com.fitstudy.app.android
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.ExifInterface
 import com.fitstudy.shared.domain.nutrition.EuNutritionLabelParser
 import com.fitstudy.shared.domain.nutrition.ParsedNutritionPer100
 import com.fitstudy.shared.ports.AiVisionPort
@@ -20,8 +21,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+private data class DecodedImage(
+    val bitmap: Bitmap,
+    val rotationDegrees: Int
+)
 
 class MlKitVisionAdapter(
     private val context: Context
@@ -35,9 +42,9 @@ class MlKitVisionAdapter(
     }
 
     override suspend fun recognizeFoods(imageBytes: ByteArray): List<RecognizedFoodCandidate> {
-        val bitmap = decodeBitmap(imageBytes) ?: return emptyList()
+        val decoded = decodeBitmapWithRotation(imageBytes) ?: return emptyList()
         return try {
-            val inputImage = InputImage.fromBitmap(bitmap, 0)
+            val inputImage = InputImage.fromBitmap(decoded.bitmap, decoded.rotationDegrees)
             val candidates = mutableListOf<RecognizedFoodCandidate>()
 
             for (code in scanBarcodes(inputImage)) {
@@ -86,34 +93,31 @@ class MlKitVisionAdapter(
             throw e
         } catch (_: Throwable) {
             emptyList()
-        } finally {
-            bitmap.recycle()
         }
     }
 
+    override suspend fun extractRawText(imageBytes: ByteArray): String? =
+        recognizeText(imageBytes).takeIf { it.isNotBlank() }
+
     suspend fun scanBarcode(imageBytes: ByteArray): String? {
-        val bitmap = decodeBitmap(imageBytes) ?: return null
+        val decoded = decodeBitmapWithRotation(imageBytes) ?: return null
         return try {
-            scanBarcodes(InputImage.fromBitmap(bitmap, 0)).firstOrNull()
+            scanBarcodes(InputImage.fromBitmap(decoded.bitmap, decoded.rotationDegrees)).firstOrNull()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
             null
-        } finally {
-            bitmap.recycle()
         }
     }
 
     suspend fun recognizeText(imageBytes: ByteArray): String {
-        val bitmap = decodeBitmap(imageBytes) ?: return ""
+        val decoded = decodeBitmapWithRotation(imageBytes) ?: return ""
         return try {
-            recognizeText(InputImage.fromBitmap(bitmap, 0))
+            recognizeText(InputImage.fromBitmap(decoded.bitmap, decoded.rotationDegrees))
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
             ""
-        } finally {
-            bitmap.recycle()
         }
     }
 
@@ -149,13 +153,45 @@ class MlKitVisionAdapter(
         }
     }
 
-    private suspend fun decodeBitmap(imageBytes: ByteArray): Bitmap? = withContext(Dispatchers.IO) {
-        if (imageBytes.isEmpty()) return@withContext null
-        try {
-            BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
-        } catch (_: Throwable) {
-            null
+    private suspend fun decodeBitmapWithRotation(imageBytes: ByteArray): DecodedImage? =
+        withContext(Dispatchers.IO) {
+            if (imageBytes.isEmpty()) return@withContext null
+            try {
+                val rotationDegrees = readExifRotationDegrees(imageBytes)
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                    return@withContext null
+                }
+                val sampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, MAX_DECODE_DIMENSION_PX)
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                val bitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, decodeOpts)
+                    ?: return@withContext null
+                DecodedImage(bitmap = bitmap, rotationDegrees = rotationDegrees)
+            } catch (_: Throwable) {
+                null
+            }
         }
+
+    private fun readExifRotationDegrees(imageBytes: ByteArray): Int = try {
+        val exif = ExifInterface(ByteArrayInputStream(imageBytes))
+        when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270
+            else -> 0
+        }
+    } catch (_: Throwable) {
+        0
+    }
+
+    private fun calculateInSampleSize(width: Int, height: Int, maxDimension: Int): Int {
+        var sampleSize = 1
+        val maxSide = maxOf(width, height)
+        while (maxSide / (sampleSize * 2) >= maxDimension) {
+            sampleSize *= 2
+        }
+        return sampleSize
     }
 
     private fun formatParsedNutrition(parsed: ParsedNutritionPer100): String =
@@ -182,5 +218,6 @@ class MlKitVisionAdapter(
         const val NUTRITION_OCR_CONFIDENCE = 0.75
         const val TEXT_FALLBACK_CONFIDENCE = 0.4
         const val MAX_FALLBACK_TEXT_CANDIDATES = 5
+        const val MAX_DECODE_DIMENSION_PX = 2048
     }
 }

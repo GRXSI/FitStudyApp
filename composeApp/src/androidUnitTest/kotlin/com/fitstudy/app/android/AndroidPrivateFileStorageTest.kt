@@ -133,4 +133,28 @@ class AndroidPrivateFileStorageTest {
             api30Auth
         )
     }
+
+    @Test
+    fun privateFileStorage_atomicOverwriteReplacesContentWithoutTempLeftovers() = runTest {
+        val vaultDir = File(tempRoot, "private_vault")
+        val storage = AndroidPrivateFileStorage(vaultDir)
+
+        storage.saveBytes(
+            category = PrivateFileCategory.PROGRESS_PHOTOS,
+            fileName = "front_20261221.jpg",
+            bytes = byteArrayOf(1, 2, 3)
+        )
+        storage.saveBytes(
+            category = PrivateFileCategory.PROGRESS_PHOTOS,
+            fileName = "front_20261221.jpg",
+            bytes = byteArrayOf(10, 20, 30, 40)
+        )
+
+        assertContentEquals(
+            byteArrayOf(10, 20, 30, 40),
+            storage.readBytes(PrivateFileCategory.PROGRESS_PHOTOS, "front_20261221.jpg")
+        )
+        val rawFiles = File(vaultDir, "progress_photos").listFiles()?.map { it.name }.orEmpty()
+        assertEquals(listOf("front_20261221.jpg"), rawFiles)
+    }
 }

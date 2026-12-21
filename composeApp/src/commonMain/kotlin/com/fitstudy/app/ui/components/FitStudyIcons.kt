@@ -69,6 +69,68 @@ object FitStudyIcons {
         }
     }
 
+    val Sparkle: ImageVector by lazy {
+        simpleIcon("Sparkle") {
+            moveTo(12f, 3f); lineTo(14f, 10f); lineTo(21f, 12f); lineTo(14f, 14f)
+            lineTo(12f, 21f); lineTo(10f, 14f); lineTo(3f, 12f); lineTo(10f, 10f); close()
+        }
+    }
+
+    val Flame: ImageVector by lazy {
+        simpleIcon("Flame") {
+            moveTo(12f, 3f); lineTo(16f, 9f); lineTo(18f, 14f); lineTo(15f, 19f)
+            lineTo(12f, 21f); lineTo(9f, 19f); lineTo(6f, 14f); lineTo(9f, 9f); close()
+        }
+    }
+
+    val WaterDrop: ImageVector by lazy {
+        simpleIcon("WaterDrop") {
+            moveTo(12f, 3f); lineTo(18f, 13f); lineTo(16f, 19f); lineTo(12f, 21f)
+            lineTo(8f, 19f); lineTo(6f, 13f); close()
+        }
+    }
+
+    val Moon: ImageVector by lazy {
+        simpleIcon("Moon") {
+            moveTo(15f, 4f); lineTo(10f, 6f); lineTo(7f, 11f); lineTo(9f, 17f)
+            lineTo(15f, 20f); lineTo(19f, 17f); lineTo(14f, 15f); lineTo(13f, 9f); close()
+        }
+    }
+
+    val Scanner: ImageVector by lazy {
+        simpleIcon("Scanner") {
+            moveTo(4f, 8f); lineTo(4f, 4f); lineTo(8f, 4f)
+            moveTo(16f, 4f); lineTo(20f, 4f); lineTo(20f, 8f)
+            moveTo(4f, 16f); lineTo(4f, 20f); lineTo(8f, 20f)
+            moveTo(16f, 20f); lineTo(20f, 20f); lineTo(20f, 16f)
+            moveTo(6f, 12f); lineTo(18f, 12f)
+        }
+    }
+
+    val PoseAi: ImageVector by lazy {
+        simpleIcon("PoseAi") {
+            moveTo(12f, 4f); lineTo(14f, 6f); lineTo(12f, 8f); lineTo(10f, 6f); close()
+            moveTo(12f, 8f); lineTo(12f, 14f)
+            moveTo(6f, 10f); lineTo(18f, 10f)
+            moveTo(12f, 14f); lineTo(8f, 20f)
+            moveTo(12f, 14f); lineTo(16f, 20f)
+        }
+    }
+
+    val ShoppingCart: ImageVector by lazy {
+        simpleIcon("ShoppingCart") {
+            moveTo(3f, 5f); lineTo(6f, 5f); lineTo(8f, 15f); lineTo(19f, 15f); lineTo(21f, 8f); lineTo(7f, 8f)
+            moveTo(9f, 19f); lineTo(10f, 19f)
+            moveTo(17f, 19f); lineTo(18f, 19f)
+        }
+    }
+
+    val Play: ImageVector by lazy {
+        simpleIcon("Play") {
+            moveTo(7f, 5f); lineTo(19f, 12f); lineTo(7f, 19f); close()
+        }
+    }
+
     private fun simpleIcon(
         name: String,
         builder: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit
@@ -116,6 +178,18 @@ fun formatCountdownMmSs(seconds: Int): String {
     val mins = (safe / 60).toString().padStart(2, '0')
     val secs = (safe % 60).toString().padStart(2, '0')
     return "$mins:$secs"
+}
+
+fun formatElapsedHhMmSs(seconds: Long): String {
+    val safe = maxOf(0L, seconds)
+    val hours = safe / 3600L
+    val mins = (safe % 3600L) / 60L
+    val secs = safe % 60L
+    return if (hours > 0L) {
+        "${hours.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}"
+    } else {
+        "${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}"
+    }
 }
 
 fun parseDoubleDe(raw: String): Double? =

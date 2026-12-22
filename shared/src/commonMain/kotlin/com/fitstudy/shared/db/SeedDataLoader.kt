@@ -8,7 +8,9 @@ import kotlinx.serialization.json.Json
 data class SeedStats(
     val foodsInserted: Int,
     val exercisesInserted: Int,
-    val recipesInserted: Int = 0
+    val recipesInserted: Int = 0,
+    val worldDishesUpserted: Int = 0,
+    val programsUpserted: Int = 0
 )
 
 @Serializable
@@ -47,13 +49,45 @@ private data class SeedRecipeDto(
     val name: String,
     val servings: Int = 1,
     val notes: String = "",
+    val cuisineTag: String = "DACH",
+    val dietTagsCsv: String = "HALAL",
+    val prepMinutes: Int = 15,
     val ingredients: List<SeedRecipeIngredientDto>
+)
+
+@Serializable
+private data class SeedProgramExerciseDto(
+    val exerciseCanonicalId: String,
+    val targetSets: Int,
+    val repRange: String,
+    val restSeconds: Int
+)
+
+@Serializable
+private data class SeedProgramDayDto(
+    val dayIndex: Int,
+    val dayTitle: String,
+    val exercises: List<SeedProgramExerciseDto>
+)
+
+@Serializable
+private data class SeedWorkoutProgramDto(
+    val id: String,
+    val name: String,
+    val location: String,
+    val level: String,
+    val daysPerWeek: Int,
+    val goalTag: String,
+    val description: String,
+    val days: List<SeedProgramDayDto>
 )
 
 private const val DEFAULT_SOURCE_ATTRIBUTION = "FitStudy DACH Basis-Katalog"
 private const val FOODS_SEED_PATH = "seed/staple_foods_de.json"
+private const val WORLD_CUISINE_SEED_PATH = "seed/world_cuisine_dishes.json"
 private const val EXERCISES_SEED_PATH = "seed/exercises_de.json"
 private const val RECIPES_SEED_PATH = "seed/starter_recipes_de.json"
+private const val PROGRAMS_SEED_PATH = "seed/verified_workout_programs.json"
 
 object SeedDataLoader {
     private val json = Json { ignoreUnknownKeys = true }
@@ -62,20 +96,7 @@ object SeedDataLoader {
         val foodsInserted = if (db.foodDao().count() == 0) {
             val rawFoods = loadSeedResource(FOODS_SEED_PATH)
             val parsedFoods = json.decodeFromString<List<SeedFoodDto>>(rawFoods)
-            val entities = parsedFoods.map { dto ->
-                FoodItemEntity(
-                    canonicalId = dto.canonicalId,
-                    barcode = dto.barcode,
-                    name = dto.name,
-                    kcalPer100g = dto.kcalPer100g,
-                    proteinPer100g = dto.proteinPer100g,
-                    carbsPer100g = dto.carbsPer100g,
-                    fatPer100g = dto.fatPer100g,
-                    gramsPerPiece = dto.gramsPerPiece,
-                    densityGPerMl = dto.densityGPerMl,
-                    sourceAttribution = dto.sourceAttribution
-                )
-            }
+            val entities = parsedFoods.map { it.toEntity() }
             db.foodDao().insertAll(entities).count { it != -1L }
         } else {
             0
@@ -99,6 +120,8 @@ object SeedDataLoader {
         } else {
             0
         }
+
+        val (worldDishesUpserted, programsUpserted) = ensureWorldCuisineAndProgramsSeeded(db)
 
         val recipesInserted = if (db.recipeDao().getAll().isEmpty()) {
             val rawRecipes = runCatching { loadSeedResource(RECIPES_SEED_PATH) }.getOrNull()
@@ -131,7 +154,10 @@ object SeedDataLoader {
                                 name = dto.name,
                                 servings = dto.servings.coerceAtLeast(1),
                                 notes = dto.notes,
-                                createdAtEpochMillis = 0L
+                                createdAtEpochMillis = 0L,
+                                cuisineTag = dto.cuisineTag,
+                                dietTagsCsv = dto.dietTagsCsv,
+                                prepMinutes = dto.prepMinutes
                             )
                         )
                         db.recipeDao().insertIngredients(
@@ -149,7 +175,73 @@ object SeedDataLoader {
         return SeedStats(
             foodsInserted = foodsInserted,
             exercisesInserted = exercisesInserted,
-            recipesInserted = recipesInserted
+            recipesInserted = recipesInserted,
+            worldDishesUpserted = worldDishesUpserted,
+            programsUpserted = programsUpserted
         )
     }
+
+    /**
+     * Idempotently inserts any missing World Cuisine dishes (60+) and verified workout programs (6),
+     * safe to invoke both on app upgrade from v1.1 and immediately after restoring a v1/v2 backup.
+     */
+    suspend fun ensureWorldCuisineAndProgramsSeeded(db: FitStudyDatabase): Pair<Int, Int> {
+        var worldInserted = 0
+        val rawWorld = runCatching { loadSeedResource(WORLD_CUISINE_SEED_PATH) }.getOrNull()
+        if (!rawWorld.isNullOrBlank()) {
+            val parsed = json.decodeFromString<List<SeedFoodDto>>(rawWorld)
+            val missing = parsed.filter { db.foodDao().getByCanonicalId(it.canonicalId) == null }
+            if (missing.isNotEmpty()) {
+                worldInserted = db.foodDao().insertAll(missing.map { it.toEntity() }).count { it != -1L }
+            }
+        }
+
+        var programsInserted = 0
+        val rawPrograms = runCatching { loadSeedResource(PROGRAMS_SEED_PATH) }.getOrNull()
+        if (!rawPrograms.isNullOrBlank()) {
+            val parsedPrograms = json.decodeFromString<List<SeedWorkoutProgramDto>>(rawPrograms)
+            for (dto in parsedPrograms) {
+                if (db.workoutProgramDao().getProgramById(dto.id) != null) continue
+                val programEntity = WorkoutProgramEntity(
+                    id = dto.id,
+                    name = dto.name,
+                    location = dto.location,
+                    level = dto.level,
+                    daysPerWeek = dto.daysPerWeek,
+                    goalTag = dto.goalTag,
+                    description = dto.description
+                )
+                val exerciseEntities = dto.days.flatMap { day ->
+                    day.exercises.mapIndexed { idx, ex ->
+                        WorkoutProgramExerciseEntity(
+                            programId = dto.id,
+                            dayIndex = day.dayIndex,
+                            dayTitle = day.dayTitle,
+                            exerciseOrder = idx + 1,
+                            exerciseCanonicalId = ex.exerciseCanonicalId,
+                            targetSets = ex.targetSets,
+                            repRange = ex.repRange,
+                            restSeconds = ex.restSeconds
+                        )
+                    }
+                }
+                db.workoutProgramDao().upsertProgramWithExercises(programEntity, exerciseEntities)
+                programsInserted++
+            }
+        }
+        return worldInserted to programsInserted
+    }
+
+    private fun SeedFoodDto.toEntity(): FoodItemEntity = FoodItemEntity(
+        canonicalId = canonicalId,
+        barcode = barcode,
+        name = name,
+        kcalPer100g = kcalPer100g,
+        proteinPer100g = proteinPer100g,
+        carbsPer100g = carbsPer100g,
+        fatPer100g = fatPer100g,
+        gramsPerPiece = gramsPerPiece,
+        densityGPerMl = densityGPerMl,
+        sourceAttribution = sourceAttribution
+    )
 }

@@ -1,0 +1,290 @@
+[
+  {
+    "id": "prog.gym.fullbody_3d",
+    "name": "Ganzkörper Grundlagen (Gym)",
+    "location": "GYM",
+    "level": "Anfänger",
+    "daysPerWeek": 3,
+    "goalTag": "Muskelaufbau & Kraft",
+    "description": "Evidenzbasierter 3-Tage-Ganzkörperplan mit den wichtigsten Grundübungen für schnellen, nachhaltigen Fortschritt.",
+    "days": [
+      {
+        "dayIndex": 0,
+        "dayTitle": "Tag A · Fokus Kniebeuge & Druck",
+        "exercises": [
+          {"exerciseCanonicalId": "de.ex.str.kniebeuge_lh", "targetSets": 3, "repRange": "6–8", "restSeconds": 150},
+          {"exerciseCanonicalId": "de.ex.str.bankdruecken_lh", "targetSets": 3, "repRange": "8–10", "restSeconds": 120},
+          {"exerciseCanonicalId": "de.ex.str.langhantelrudern", "targetSets": 3, "repRange": "8–10", "restSeconds": 120},
+          {"exerciseCanonicalId": "de.ex.str.seitheben", "targetSets": 3, "repRange": "12–15", "restSeconds": 60},
+          {"exerciseCanonicalId": "de.ex.bw.planke", "targetSets": 3, "repRange": "45–60s", "restSeconds": 60}
+        ]
+      },
+      {
+        "dayIndex": 1,
+        "dayTitle": "Tag B · Fokus Kreuzheben & Zug",
+        "exercises": [
+          {"exerciseCanonicalId": "de.ex.str.rumaenisches_kreuzheben", "targetSets": 3, "repRange": "8–10", "restSeconds": 150},
+          {"exerciseCanonicalId": "de.ex.str.schulterdruecken_lh", "targetSets": 3, "repRange": "8–10", "restSeconds": 120},
+          {"exerciseCanonicalId": "de.ex.str.latzug", "targetSets": 3, "repRange": "8–12", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.str.beinpresse", "targetSets": 3, "repRange": "10–12", "restSeconds": 120},
+          {"exerciseCanonicalId": "de.ex.str.bizeps_curls", "targetSets": 2, "repRange": "10–12", "restSeconds": 60}
+        ]
+      },
+      {
+        "dayIndex": 2,
+        "dayTitle": "Tag C · Fokus Hypertrophie Balance",
+        "exercises": [
+          {"exerciseCanonicalId": "de.ex.str.ausfallschritte", "targetSets": 3, "repRange": "10–12", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.str.schraegbank_kh", "targetSets": 3, "repRange": "8–12", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.str.kabelrudern", "targetSets": 3, "repRange": "10–12", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.str.trizepsdruecken", "targetSets": 3, "repRange": "10–12", "restSeconds": 60},
+          {"exerciseCanonicalId": "de.ex.str.face_pulls", "targetSets": 3, "repRange": "12–15", "restSeconds": 60}
+        ]
+      }
+    ]
+  },
+  {
+    "id": "prog.gym.upper_lower_4d",
+    "name": "Ober-/Unterkörper Split (Gym)",
+    "location": "GYM",
+    "level": "Fortgeschritten",
+    "daysPerWeek": 4,
+    "goalTag": "Muskelaufbau",
+    "description": "Klassischer 4-Tage-Split mit optimaler Frequenz (2× pro Woche jede Muskelgruppe) für maximale Hypertrophie.",
+    "days": [
+      {
+        "dayIndex": 0,
+        "dayTitle": "Oberkörper A (Kraft-Fokus)",
+        "exercises": [
+          {"exerciseCanonicalId": "de.ex.str.bankdruecken_lh", "targetSets": 4, "repRange": "6–8", "restSeconds": 150},
+          {"exerciseCanonicalId": "de.ex.str.langhantelrudern", "targetSets": 4, "repRange": "6–8", "restSeconds": 120},
+          {"exerciseCanonicalId": "de.ex.str.schulterdruecken_lh", "targetSets": 3, "repRange": "8–10", "restSeconds": 120},
+          {"exerciseCanonicalId": "de.ex.str.latzug", "targetSets": 3, "repRange": "10–12", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.str.bizeps_curls", "targetSets": 3, "repRange": "10–12", "restSeconds": 60},
+          {"exerciseCanonicalId": "de.ex.str.trizepsdruecken", "targetSets": 3, "repRange": "10–12", "restSeconds": 60}
+        ]
+      },
+      {
+        "dayIndex": 1,
+        "dayTitle": "Unterkörper A (Quad-Fokus)",
+        "exercises": [
+          {"exerciseCanonicalId": "de.ex.str.kniebeuge_lh", "targetSets": 4, "repRange": "6–8", "restSeconds": 150},
+          {"exerciseCanonicalId": "de.ex.str.rumaenisches_kreuzheben", "targetSets": 3, "repRange": "8–10", "restSeconds": 120},
+          {"exerciseCanonicalId": "de.ex.str.beinpresse", "targetSets": 3, "repRange": "10–12", "restSeconds": 120},
+          {"exerciseCanonicalId": "de.ex.str.beinbeuger", "targetSets": 3, "repRange": "10–12", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.str.wadenheben", "targetSets": 3, "repRange": "12–15", "restSeconds": 60}
+        ]
+      },
+      {
+        "dayIndex": 2,
+        "dayTitle": "Oberkörper B (Volumen-Fokus)",
+        "exercises": [
+          {"exerciseCanonicalId": "de.ex.str.schraegbank_kh", "targetSets": 4, "repRange": "8–12", "restSeconds": 120},
+          {"exerciseCanonicalId": "de.ex.bw.klimmzuege", "targetSets": 3, "repRange": "6–10", "restSeconds": 120},
+          {"exerciseCanonicalId": "de.ex.str.kabelrudern", "targetSets": 3, "repRange": "10–12", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.str.seitheben", "targetSets": 4, "repRange": "12–15", "restSeconds": 60},
+          {"exerciseCanonicalId": "de.ex.str.face_pulls", "targetSets": 3, "repRange": "12–15", "restSeconds": 60}
+        ]
+      },
+      {
+        "dayIndex": 3,
+        "dayTitle": "Unterkörper B (Hintere Kette)",
+        "exercises": [
+          {"exerciseCanonicalId": "de.ex.str.kreuzheben", "targetSets": 3, "repRange": "5–6", "restSeconds": 180},
+          {"exerciseCanonicalId": "de.ex.str.hip_thrust", "targetSets": 3, "repRange": "8–12", "restSeconds": 120},
+          {"exerciseCanonicalId": "de.ex.str.ausfallschritte", "targetSets": 3, "repRange": "10–12", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.str.beinstrecker", "targetSets": 3, "repRange": "12–15", "restSeconds": 75},
+          {"exerciseCanonicalId": "de.ex.bw.planke", "targetSets": 3, "repRange": "60s", "restSeconds": 60}
+        ]
+      }
+    ]
+  },
+  {
+    "id": "prog.gym.ppl_3d",
+    "name": "Push / Pull / Legs (Hypertrophie)",
+    "location": "GYM",
+    "level": "Fortgeschritten",
+    "daysPerWeek": 3,
+    "goalTag": "Hypertrophie",
+    "description": "Beliebter 3-Wege-Split (auch 6×/Woche wiederholbar) nach Druck-, Zug- und Beinmuskulatur.",
+    "days": [
+      {
+        "dayIndex": 0,
+        "dayTitle": "Push · Brust, Schulter, Trizeps",
+        "exercises": [
+          {"exerciseCanonicalId": "de.ex.str.bankdruecken_lh", "targetSets": 4, "repRange": "6–8", "restSeconds": 150},
+          {"exerciseCanonicalId": "de.ex.str.schraegbank_kh", "targetSets": 3, "repRange": "8–12", "restSeconds": 120},
+          {"exerciseCanonicalId": "de.ex.str.schulterdruecken_lh", "targetSets": 3, "repRange": "8–10", "restSeconds": 120},
+          {"exerciseCanonicalId": "de.ex.str.seitheben", "targetSets": 4, "repRange": "12–15", "restSeconds": 60},
+          {"exerciseCanonicalId": "de.ex.str.trizepsdruecken", "targetSets": 3, "repRange": "10–12", "restSeconds": 60}
+        ]
+      },
+      {
+        "dayIndex": 1,
+        "dayTitle": "Pull · Rücken, hintere Schulter, Bizeps",
+        "exercises": [
+          {"exerciseCanonicalId": "de.ex.bw.klimmzuege", "targetSets": 3, "repRange": "6–10", "restSeconds": 120},
+          {"exerciseCanonicalId": "de.ex.str.langhantelrudern", "targetSets": 4, "repRange": "8–10", "restSeconds": 120},
+          {"exerciseCanonicalId": "de.ex.str.kabelrudern", "targetSets": 3, "repRange": "10–12", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.str.face_pulls", "targetSets": 3, "repRange": "15", "restSeconds": 60},
+          {"exerciseCanonicalId": "de.ex.str.bizeps_curls", "targetSets": 3, "repRange": "10–12", "restSeconds": 60}
+        ]
+      },
+      {
+        "dayIndex": 2,
+        "dayTitle": "Legs · Beine, Gesäß & Core",
+        "exercises": [
+          {"exerciseCanonicalId": "de.ex.str.kniebeuge_lh", "targetSets": 4, "repRange": "6–8", "restSeconds": 150},
+          {"exerciseCanonicalId": "de.ex.str.rumaenisches_kreuzheben", "targetSets": 3, "repRange": "8–10", "restSeconds": 120},
+          {"exerciseCanonicalId": "de.ex.str.beinstrecker", "targetSets": 3, "repRange": "12–15", "restSeconds": 75},
+          {"exerciseCanonicalId": "de.ex.str.beinbeuger", "targetSets": 3, "repRange": "10–12", "restSeconds": 75},
+          {"exerciseCanonicalId": "de.ex.str.wadenheben", "targetSets": 4, "repRange": "12–15", "restSeconds": 60}
+        ]
+      }
+    ]
+  },
+  {
+    "id": "prog.home.bodyweight_3d",
+    "name": "Home Bodyweight Stark (Ohne Geräte)",
+    "location": "HOME",
+    "level": "Alle Level",
+    "daysPerWeek": 3,
+    "goalTag": "Kraft & Fitness Zuhause",
+    "description": "Komplettes Ganzkörper-Training für Zuhause ganz ohne Fitnessstudio — ideal kombinierbar mit dem KI-Rep-Zähler.",
+    "days": [
+      {
+        "dayIndex": 0,
+        "dayTitle": "Home Tag 1 · Kraft & Core",
+        "exercises": [
+          {"exerciseCanonicalId": "de.ex.bw.kniebeuge_bw", "targetSets": 4, "repRange": "15–20", "restSeconds": 75},
+          {"exerciseCanonicalId": "de.ex.bw.liegestuetze", "targetSets": 4, "repRange": "10–15", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.bw.bulgarische_kniebeuge", "targetSets": 3, "repRange": "10–12", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.bw.superman", "targetSets": 3, "repRange": "12–15", "restSeconds": 60},
+          {"exerciseCanonicalId": "de.ex.bw.planke", "targetSets": 3, "repRange": "45–60s", "restSeconds": 60}
+        ]
+      },
+      {
+        "dayIndex": 1,
+        "dayTitle": "Home Tag 2 · Athletik & Oberkörper",
+        "exercises": [
+          {"exerciseCanonicalId": "de.ex.bw.dips", "targetSets": 3, "repRange": "8–12", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.bw.liegestuetze", "targetSets": 3, "repRange": "10–15", "restSeconds": 75},
+          {"exerciseCanonicalId": "de.ex.bw.mountain_climbers", "targetSets": 3, "repRange": "30–40s", "restSeconds": 60},
+          {"exerciseCanonicalId": "de.ex.bw.seitstuetz", "targetSets": 3, "repRange": "30–45s", "restSeconds": 45},
+          {"exerciseCanonicalId": "de.ex.bw.crunches", "targetSets": 3, "repRange": "15–20", "restSeconds": 45}
+        ]
+      },
+      {
+        "dayIndex": 2,
+        "dayTitle": "Home Tag 3 · Ganzkörper & Mobilität",
+        "exercises": [
+          {"exerciseCanonicalId": "de.ex.bw.kniebeuge_bw", "targetSets": 3, "repRange": "20", "restSeconds": 60},
+          {"exerciseCanonicalId": "de.ex.bw.burpees", "targetSets": 3, "repRange": "8–12", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.bw.liegestuetze", "targetSets": 3, "repRange": "10–15", "restSeconds": 75},
+          {"exerciseCanonicalId": "de.ex.mob.weltbeste_dehnung", "targetSets": 2, "repRange": "6/Seite", "restSeconds": 45},
+          {"exerciseCanonicalId": "de.ex.mob.tiefe_hocke", "targetSets": 2, "repRange": "45s", "restSeconds": 45}
+        ]
+      }
+    ]
+  },
+  {
+    "id": "prog.home.dumbbell_4d",
+    "name": "Kurzhantel-Home-Plan (Zuhause)",
+    "location": "HOME",
+    "level": "Mittel",
+    "daysPerWeek": 4,
+    "goalTag": "Muskelaufbau Zuhause",
+    "description": "Effektiver 4-Tage-Muskelaufbau-Plan nur mit Kurzhanteln und einer Bank/Matte.",
+    "days": [
+      {
+        "dayIndex": 0,
+        "dayTitle": "KH Oberkörper Push",
+        "exercises": [
+          {"exerciseCanonicalId": "de.ex.str.schraegbank_kh", "targetSets": 4, "repRange": "8–12", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.bw.liegestuetze", "targetSets": 3, "repRange": "12–15", "restSeconds": 75},
+          {"exerciseCanonicalId": "de.ex.str.seitheben", "targetSets": 4, "repRange": "12–15", "restSeconds": 60},
+          {"exerciseCanonicalId": "de.ex.bw.dips", "targetSets": 3, "repRange": "8–12", "restSeconds": 90}
+        ]
+      },
+      {
+        "dayIndex": 1,
+        "dayTitle": "KH Beine & Gesäß",
+        "exercises": [
+          {"exerciseCanonicalId": "de.ex.str.ausfallschritte", "targetSets": 4, "repRange": "10–12", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.bw.bulgarische_kniebeuge", "targetSets": 3, "repRange": "10–12", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.str.wadenheben", "targetSets": 4, "repRange": "15", "restSeconds": 60},
+          {"exerciseCanonicalId": "de.ex.bw.planke", "targetSets": 3, "repRange": "60s", "restSeconds": 60}
+        ]
+      },
+      {
+        "dayIndex": 2,
+        "dayTitle": "KH Oberkörper Pull",
+        "exercises": [
+          {"exerciseCanonicalId": "de.ex.str.kurzhantelrudern", "targetSets": 4, "repRange": "8–12", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.str.bizeps_curls", "targetSets": 4, "repRange": "10–12", "restSeconds": 60},
+          {"exerciseCanonicalId": "de.ex.bw.superman", "targetSets": 3, "repRange": "15", "restSeconds": 60},
+          {"exerciseCanonicalId": "de.ex.bw.crunches", "targetSets": 3, "repRange": "15–20", "restSeconds": 45}
+        ]
+      },
+      {
+        "dayIndex": 3,
+        "dayTitle": "KH Ganzkörper Finisher",
+        "exercises": [
+          {"exerciseCanonicalId": "de.ex.str.schraegbank_kh", "targetSets": 3, "repRange": "10–12", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.str.kurzhantelrudern", "targetSets": 3, "repRange": "10–12", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.str.ausfallschritte", "targetSets": 3, "repRange": "12", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.str.seitheben", "targetSets": 3, "repRange": "15", "restSeconds": 60}
+        ]
+      }
+    ]
+  },
+  {
+    "id": "prog.hybrid.fatloss_4d",
+    "name": "Fettabbau & Ausdauer Kombi",
+    "location": "HYBRID",
+    "level": "Alle Level",
+    "daysPerWeek": 4,
+    "goalTag": "Fettabbau & Kondition",
+    "description": "Kombiniert muskelerhaltendes Krafttraining mit gezielten Ausdauer-Einheiten für hohen Kalorienverbrauch.",
+    "days": [
+      {
+        "dayIndex": 0,
+        "dayTitle": "Ganzkörper Kraft A",
+        "exercises": [
+          {"exerciseCanonicalId": "de.ex.str.kniebeuge_lh", "targetSets": 3, "repRange": "8–10", "restSeconds": 120},
+          {"exerciseCanonicalId": "de.ex.str.bankdruecken_lh", "targetSets": 3, "repRange": "8–10", "restSeconds": 120},
+          {"exerciseCanonicalId": "de.ex.str.latzug", "targetSets": 3, "repRange": "10–12", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.bw.planke", "targetSets": 3, "repRange": "45s", "restSeconds": 60}
+        ]
+      },
+      {
+        "dayIndex": 1,
+        "dayTitle": "Ausdauer & Fettverbrennung",
+        "exercises": [
+          {"exerciseCanonicalId": "de.ex.end.laufen_dauerlauf", "targetSets": 1, "repRange": "30 Min.", "restSeconds": 60},
+          {"exerciseCanonicalId": "de.ex.mob.katze_kuh", "targetSets": 2, "repRange": "10", "restSeconds": 45},
+          {"exerciseCanonicalId": "de.ex.mob.hueftbeuger", "targetSets": 2, "repRange": "45s/Seite", "restSeconds": 45}
+        ]
+      },
+      {
+        "dayIndex": 2,
+        "dayTitle": "Ganzkörper Kraft B",
+        "exercises": [
+          {"exerciseCanonicalId": "de.ex.str.rumaenisches_kreuzheben", "targetSets": 3, "repRange": "8–10", "restSeconds": 120},
+          {"exerciseCanonicalId": "de.ex.str.schraegbank_kh", "targetSets": 3, "repRange": "10–12", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.str.kabelrudern", "targetSets": 3, "repRange": "10–12", "restSeconds": 90},
+          {"exerciseCanonicalId": "de.ex.bw.mountain_climbers", "targetSets": 3, "repRange": "30s", "restSeconds": 60}
+        ]
+      },
+      {
+        "dayIndex": 3,
+        "dayTitle": "HIIT & Kondition",
+        "exercises": [
+          {"exerciseCanonicalId": "de.ex.end.intervalllauf", "targetSets": 1, "repRange": "20 Min.", "restSeconds": 60},
+          {"exerciseCanonicalId": "de.ex.end.seilspringen", "targetSets": 3, "repRange": "2 Min.", "restSeconds": 60},
+          {"exerciseCanonicalId": "de.ex.mob.weltbeste_dehnung", "targetSets": 2, "repRange": "6/Seite", "restSeconds": 45}
+        ]
+      }
+    ]
+  }
+]

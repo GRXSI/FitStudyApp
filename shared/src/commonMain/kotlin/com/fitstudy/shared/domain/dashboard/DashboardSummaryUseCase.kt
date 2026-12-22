@@ -46,7 +46,10 @@ data class DashboardSummary(
     val burnedKcalToday: Int = 0,
     val netKcalToday: Int = consumedMacros.kcal - burnedKcalToday,
     val dailyBarsLast7Days: List<DailyActivityBar> = emptyList(),
-    val coachAdvice: CoachAdvice? = null
+    val coachAdvice: CoachAdvice? = null,
+    val activeProgramName: String? = null,
+    val nextProgramDayTitle: String? = null,
+    val isAdaptiveTargetActive: Boolean = false
 )
 
 /**
@@ -143,15 +146,28 @@ class DashboardSummaryUseCase(
             )
         }
 
-        val coachAdvice = StudyFitnessCoachEngine.advise(
-            nextExam = nextExam,
+        val activeProgramId = profile?.activeProgramId
+        val activeProgram = activeProgramId?.let { db.workoutProgramDao().getProgramById(it) }
+        val activeProgramDays = activeProgramId?.let { id ->
+            db.workoutProgramDao().exercisesForProgram(id).groupBy { it.dayIndex }.toList().sortedBy { it.first }
+        }.orEmpty()
+        val nextDayTitle = if (activeProgramDays.isNotEmpty()) {
+            val safeIdx = (profile?.activeProgramNextDayIndex ?: 0).coerceIn(0, activeProgramDays.lastIndex)
+            activeProgramDays[safeIdx].second.firstOrNull()?.dayTitle
+        } else {
+            null
+        }
+
+        val coachAdvice = FitnessCoachEngine.advise(
             sleepSummary = sleepSummary,
             latestRecovery = latestRecovery,
             consumedKcal = consumedMacros.kcal,
             consumedProteinG = consumedMacros.proteinGrams,
             targets = targets,
             burnedKcalToday = burnedKcalToday,
-            workoutStreak = workoutStreak
+            workoutStreak = workoutStreak,
+            activeProgramName = activeProgram?.name,
+            nextProgramDayTitle = nextDayTitle
         )
 
         return DashboardSummary(
@@ -168,7 +184,10 @@ class DashboardSummaryUseCase(
             burnedKcalToday = burnedKcalToday,
             netKcalToday = netKcalToday,
             dailyBarsLast7Days = dailyBars,
-            coachAdvice = coachAdvice
+            coachAdvice = coachAdvice,
+            activeProgramName = activeProgram?.name,
+            nextProgramDayTitle = nextDayTitle,
+            isAdaptiveTargetActive = profile?.adaptiveKcalOverride != null
         )
     }
 

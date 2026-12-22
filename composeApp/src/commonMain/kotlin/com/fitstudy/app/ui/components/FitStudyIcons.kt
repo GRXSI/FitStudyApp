@@ -131,6 +131,70 @@ object FitStudyIcons {
         }
     }
 
+    val Analytics: ImageVector by lazy {
+        simpleIcon("Analytics") {
+            moveTo(4f, 19f); lineTo(20f, 19f)
+            moveTo(7f, 16f); lineTo(7f, 11f)
+            moveTo(12f, 16f); lineTo(12f, 7f)
+            moveTo(17f, 16f); lineTo(17f, 4f)
+        }
+    }
+
+    val CameraAi: ImageVector by lazy {
+        simpleIcon("CameraAi") {
+            moveTo(4f, 8f); lineTo(7f, 8f); lineTo(9f, 5f); lineTo(15f, 5f); lineTo(17f, 8f); lineTo(20f, 8f)
+            lineTo(20f, 19f); lineTo(4f, 19f); close()
+            moveTo(12f, 10f); lineTo(14.5f, 12.5f); lineTo(12f, 15f); lineTo(9.5f, 12.5f); close()
+        }
+    }
+
+    val ChefHat: ImageVector by lazy {
+        simpleIcon("ChefHat") {
+            moveTo(6f, 13f); lineTo(6f, 19f); lineTo(18f, 19f); lineTo(18f, 13f)
+            moveTo(6f, 13f); lineTo(4f, 10f); lineTo(7f, 7f); lineTo(10f, 5f); lineTo(14f, 5f); lineTo(17f, 7f); lineTo(20f, 10f); lineTo(18f, 13f)
+            moveTo(6f, 16f); lineTo(18f, 16f)
+        }
+    }
+
+    val Swap: ImageVector by lazy {
+        simpleIcon("Swap") {
+            moveTo(4f, 9f); lineTo(20f, 9f); lineTo(16f, 5f)
+            moveTo(20f, 15f); lineTo(4f, 15f); lineTo(8f, 19f)
+        }
+    }
+
+    val Chat: ImageVector by lazy {
+        simpleIcon("Chat") {
+            moveTo(4f, 5f); lineTo(20f, 5f); lineTo(20f, 16f); lineTo(10f, 16f); lineTo(5f, 20f); lineTo(5f, 16f); lineTo(4f, 16f); close()
+            moveTo(8f, 10f); lineTo(16f, 10f)
+        }
+    }
+
+    val Info: ImageVector by lazy {
+        simpleIcon("Info") {
+            moveTo(12f, 3f); lineTo(21f, 12f); lineTo(12f, 21f); lineTo(3f, 12f); close()
+            moveTo(12f, 8f); lineTo(12f, 8.5f)
+            moveTo(12f, 11f); lineTo(12f, 16f)
+        }
+    }
+
+    val Program: ImageVector by lazy {
+        simpleIcon("Program") {
+            moveTo(5f, 4f); lineTo(19f, 4f); lineTo(19f, 20f); lineTo(5f, 20f); close()
+            moveTo(9f, 9f); lineTo(15f, 9f)
+            moveTo(9f, 13f); lineTo(15f, 13f)
+            moveTo(9f, 17f); lineTo(13f, 17f)
+        }
+    }
+
+    val Share: ImageVector by lazy {
+        simpleIcon("Share") {
+            moveTo(12f, 15f); lineTo(12f, 4f)
+            moveTo(8f, 8f); lineTo(12f, 4f); lineTo(16f, 8f)
+            moveTo(5f, 14f); lineTo(5f, 19f); lineTo(19f, 19f); lineTo(19f, 14f)
+        }
+    }
+
     private fun simpleIcon(
         name: String,
         builder: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit

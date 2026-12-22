@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fitstudy.app.ui.theme.fitStudyAccents
+import com.fitstudy.shared.domain.analytics.DailyWeightPoint
 import com.fitstudy.shared.domain.dashboard.CoachAdvice
 import com.fitstudy.shared.domain.dashboard.CoachPriority
 import com.fitstudy.shared.domain.dashboard.DailyActivityBar
@@ -513,5 +514,171 @@ fun LiveSessionMiniBar(
                 color = accentColor
             )
         }
+    }
+}
+
+@Composable
+fun WeightTrendLineChart(
+    points: List<DailyWeightPoint>,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    if (points.size < 2) {
+        Text(
+            text = "Mindestens 2 Gewichtsmessungen nötig, um deinen Trend zu zeichnen.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.fitStudyAccents.mutedText,
+            modifier = modifier
+        )
+        return
+    }
+    val sorted = points.sortedBy { it.date }
+    val minW = sorted.minOf { it.weightKg }
+    val maxW = sorted.maxOf { it.weightKg }
+    val span = (maxW - minW).coerceAtLeast(0.5)
+    val paddedMin = minW - span * 0.15
+    val paddedMax = maxW + span * 0.15
+    val range = (paddedMax - paddedMin).coerceAtLeast(0.5)
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Max: ${formatOneDecimalDe(maxW)} kg",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.fitStudyAccents.mutedText
+            )
+            Text(
+                text = "Aktuell: ${formatOneDecimalDe(sorted.last().weightKg)} kg",
+                style = MaterialTheme.typography.labelMedium,
+                color = accentColor,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Min: ${formatOneDecimalDe(minW)} kg",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.fitStudyAccents.mutedText
+            )
+        }
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(110.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+        ) {
+            val padX = 16f
+            val padY = 16f
+            val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
+            val usableH = (size.height - padY * 2f).coerceAtLeast(1f)
+            val coords = sorted.mapIndexed { idx, p ->
+                val x = padX + usableW * (idx.toFloat() / (sorted.lastIndex).coerceAtLeast(1))
+                val normY = ((p.weightKg - paddedMin) / range).toFloat().coerceIn(0f, 1f)
+                val y = size.height - padY - usableH * normY
+                Offset(x, y)
+            }
+            for (i in 0 until coords.lastIndex) {
+                drawLine(
+                    color = accentColor,
+                    start = coords[i],
+                    end = coords[i + 1],
+                    strokeWidth = 4.5f,
+                    cap = StrokeCap.Round
+                )
+            }
+            coords.forEachIndexed { idx, pt ->
+                drawCircle(
+                    color = if (idx == coords.lastIndex) accentColor else accentColor.copy(alpha = 0.7f),
+                    radius = if (idx == coords.lastIndex) 6.5f else 4.2f,
+                    center = pt
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = formatDateDe(sorted.first().date),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.fitStudyAccents.mutedText
+            )
+            Text(
+                text = "${sorted.size} Messungen",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.fitStudyAccents.mutedText
+            )
+            Text(
+                text = formatDateDe(sorted.last().date),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.fitStudyAccents.mutedText
+            )
+        }
+    }
+}
+
+@Composable
+fun MuscleVolumeBars(
+    volumes: Map<String, Int>,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    if (volumes.isEmpty()) {
+        Text(
+            text = "Noch keine Kraftsätze in den letzten 7 Tagen protokolliert.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.fitStudyAccents.mutedText,
+            modifier = modifier
+        )
+        return
+    }
+    val sorted = volumes.entries.sortedByDescending { it.value }
+    val maxSets = maxOf(12, sorted.maxOf { it.value })
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        sorted.forEach { (muscle, sets) ->
+            val ratio = (sets.toFloat() / maxSets.toFloat()).coerceIn(0.05f, 1f)
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = muscle,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "$sets Sätze",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accentColor,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                ) {
+                    val radius = CornerRadius(size.height / 2f, size.height / 2f)
+                    drawRoundRect(
+                        color = accentColor.copy(alpha = 0.16f),
+                        size = size,
+                        cornerRadius = radius
+                    )
+                    drawRoundRect(
+                        color = accentColor,
+                        size = Size(size.width * ratio, size.height),
+                        cornerRadius = radius
+                    )
+                }
+            }
+        }
+        Text(
+            text = "Richtwert für Hypertrophie: ca. 10–18 Arbeitssätze pro Muskelgruppe/Woche.",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.fitStudyAccents.mutedText
+        )
     }
 }

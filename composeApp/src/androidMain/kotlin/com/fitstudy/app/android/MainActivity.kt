@@ -1,7 +1,13 @@
 package com.fitstudy.app.android
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -42,6 +48,8 @@ import org.koin.core.context.startKoin
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 class MainActivity : FragmentActivity() {
 
@@ -50,6 +58,9 @@ class MainActivity : FragmentActivity() {
 
     private var pendingExportFilePath: String? = null
     private var pendingScanFilePath: String? = null
+    private var pendingAiFoodFilePath: String? = null
+    private var pendingAiBodyFilePath: String? = null
+    private var pendingAiFoodHint: String? = null
     private var pendingRestorePassphrase: String? = null
 
     private var ghostCameraActive by mutableStateOf(false)
@@ -57,13 +68,16 @@ class MainActivity : FragmentActivity() {
     private var ghostOverlayBytes by mutableStateOf<ByteArray?>(null)
     private var liveScannerActive by mutableStateOf(false)
     private var poseCounterActive by mutableStateOf(false)
+    private var isViewingBodyAnalysis by mutableStateOf(false)
     private var pendingCameraAction: PendingCameraAction = PendingCameraAction.NONE
 
     private enum class PendingCameraAction {
         NONE,
         LIVE_SCANNER,
         POSE_COUNTER,
-        LEGACY_LABEL
+        LEGACY_LABEL,
+        AI_FOOD_PHOTO,
+        AI_BODY_PHOTO
     }
 
     private val notificationPermissionLauncher = registerForActivityResult(
@@ -162,11 +176,9 @@ class MainActivity : FragmentActivity() {
                     BoundedReadResult.TooLarge -> {
                         stateHolder.reportError("Aufgenommenes Foto ist zu groß (max. 16 MB).")
                     }
-
                     BoundedReadResult.Error -> {
                         stateHolder.reportError("Aufgenommenes Foto konnte nicht gelesen werden.")
                     }
-
                     is BoundedReadResult.Success -> {
                         if (readResult.bytes.isEmpty()) {
                             stateHolder.reportError("Aufgenommenes Foto ist leer.")
@@ -185,11 +197,134 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    // AI Food Camera Launcher (downsampled <= 1024px JPEG, cache file deleted in finally)
+    private val aiFoodCameraLauncher = registerForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { success: Boolean ->
+        val tempFile = pendingAiFoodFilePath?.let(::File)
+            ?: File(File(cacheDir, EXPORTS_DIR_NAME), AI_FOOD_TEMP_FILE_NAME)
+        val hint = pendingAiFoodHint
+        pendingAiFoodFilePath = null
+        pendingAiFoodHint = null
+        if (!success) {
+            tempFile.delete()
+            return@registerForActivityResult
+        }
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                if (!tempFile.exists() || !tempFile.isFile) {
+                    stateHolder.reportError("Essensfoto konnte nicht geladen werden.")
+                    return@launch
+                }
+                val compressed = tempFile.inputStream().use { stream ->
+                    decodeAndCompressJpeg(stream)
+                }
+                if (compressed == null || compressed.isEmpty()) {
+                    stateHolder.reportError("Essensfoto konnte nicht verarbeitet werden.")
+                    return@launch
+                }
+                stateHolder.analyzeFoodPhoto(compressed, hint)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Exception) {
+                stateHolder.reportError(err.message ?: "Essensfoto-Analyse fehlgeschlagen.")
+            } finally {
+                tempFile.delete()
+            }
+        }
+    }
+
+    // AI Food Gallery Picker Launcher
+    private val aiFoodGalleryLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        val hint = pendingAiFoodHint
+        pendingAiFoodHint = null
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val compressed = contentResolver.openInputStream(uri)?.use { stream ->
+                    decodeAndCompressJpeg(stream)
+                }
+                if (compressed == null || compressed.isEmpty()) {
+                    stateHolder.reportError("Ausgewähltes Bild konnte nicht geladen werden.")
+                    return@launch
+                }
+                stateHolder.analyzeFoodPhoto(compressed, hint)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Exception) {
+                stateHolder.reportError(err.message ?: "Bild-Analyse fehlgeschlagen.")
+            }
+        }
+    }
+
+    // Opt-in AI Body Photo Camera Launcher (strictly isolated from private_vault/, cache deleted in finally)
+    private val aiBodyCameraLauncher = registerForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { success: Boolean ->
+        val tempFile = pendingAiBodyFilePath?.let(::File)
+            ?: File(File(cacheDir, EXPORTS_DIR_NAME), AI_BODY_TEMP_FILE_NAME)
+        pendingAiBodyFilePath = null
+        if (!success) {
+            tempFile.delete()
+            return@registerForActivityResult
+        }
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                if (!tempFile.exists() || !tempFile.isFile) {
+                    stateHolder.reportError("Bodyanalyse-Foto konnte nicht geladen werden.")
+                    return@launch
+                }
+                val compressed = tempFile.inputStream().use { stream ->
+                    decodeAndCompressJpeg(stream)
+                }
+                if (compressed == null || compressed.isEmpty()) {
+                    stateHolder.reportError("Bodyanalyse-Foto konnte nicht verarbeitet werden.")
+                    return@launch
+                }
+                stateHolder.analyzeBodyPhoto(compressed)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Exception) {
+                stateHolder.reportError(err.message ?: "Bodyanalyse fehlgeschlagen.")
+            } finally {
+                tempFile.delete()
+            }
+        }
+    }
+
+    // Opt-in AI Body Photo Gallery Picker Launcher (strictly isolated from private_vault/)
+    private val aiBodyGalleryLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val compressed = contentResolver.openInputStream(uri)?.use { stream ->
+                    decodeAndCompressJpeg(stream)
+                }
+                if (compressed == null || compressed.isEmpty()) {
+                    stateHolder.reportError("Ausgewähltes Bild konnte nicht geladen werden.")
+                    return@launch
+                }
+                stateHolder.analyzeBodyPhoto(compressed)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Exception) {
+                stateHolder.reportError(err.message ?: "Bodyanalyse fehlgeschlagen.")
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         pendingExportFilePath = savedInstanceState?.getString(KEY_PENDING_EXPORT_PATH)
         pendingScanFilePath = savedInstanceState?.getString(KEY_PENDING_SCAN_PATH)
+        pendingAiFoodFilePath = savedInstanceState?.getString(KEY_PENDING_AI_FOOD_PATH)
+        pendingAiBodyFilePath = savedInstanceState?.getString(KEY_PENDING_AI_BODY_PATH)
+        pendingAiFoodHint = savedInstanceState?.getString(KEY_PENDING_AI_FOOD_HINT)
 
         val koin = GlobalContext.getOrNull() ?: startKoin {
             modules(
@@ -208,6 +343,7 @@ class MainActivity : FragmentActivity() {
         setContent {
             val uiState by stateHolder.state.collectAsState()
             val shouldSecureWindow = ghostCameraActive ||
+                isViewingBodyAnalysis ||
                 uiState.selectedTab == AppTab.PROFILE_BODY ||
                 uiState.lockMode != AppLockMode.OFF
             LaunchedEffect(shouldSecureWindow) {
@@ -266,6 +402,26 @@ class MainActivity : FragmentActivity() {
                     },
                     onOpenPoseCounter = {
                         ensureCameraAndRun(PendingCameraAction.POSE_COUNTER)
+                    },
+                    onCaptureFoodPhoto = { hint ->
+                        pendingAiFoodHint = hint
+                        ensureCameraAndRun(PendingCameraAction.AI_FOOD_PHOTO)
+                    },
+                    onPickFoodPhoto = { hint ->
+                        pendingAiFoodHint = hint
+                        aiFoodGalleryLauncher.launch("image/*")
+                    },
+                    onCaptureBodyPhoto = {
+                        ensureCameraAndRun(PendingCameraAction.AI_BODY_PHOTO)
+                    },
+                    onPickBodyPhoto = {
+                        aiBodyGalleryLauncher.launch("image/*")
+                    },
+                    onShareToChatGpt = { promptText ->
+                        sharePromptToChatGpt(promptText)
+                    },
+                    onBodyAnalysisVisibilityChanged = { visible ->
+                        isViewingBodyAnalysis = visible
                     },
                     onWaterReminderChanged = { enabled ->
                         if (enabled) {
@@ -384,6 +540,9 @@ class MainActivity : FragmentActivity() {
         super.onSaveInstanceState(outState)
         outState.putString(KEY_PENDING_EXPORT_PATH, pendingExportFilePath)
         outState.putString(KEY_PENDING_SCAN_PATH, pendingScanFilePath)
+        outState.putString(KEY_PENDING_AI_FOOD_PATH, pendingAiFoodFilePath)
+        outState.putString(KEY_PENDING_AI_BODY_PATH, pendingAiBodyFilePath)
+        outState.putString(KEY_PENDING_AI_FOOD_HINT, pendingAiFoodHint)
     }
 
     override fun onStop() {
@@ -408,6 +567,20 @@ class MainActivity : FragmentActivity() {
         super.onDestroy()
     }
 
+    private fun sharePromptToChatGpt(promptText: String) {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText("FitStudy Coach Prompt", promptText))
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "FitStudy Fitness-Status für ChatGPT")
+            putExtra(Intent.EXTRA_TEXT, promptText)
+        }
+        runCatching {
+            startActivity(Intent.createChooser(sendIntent, "An ChatGPT oder App senden"))
+        }
+        stateHolder.reportStatus("Fitness-Prompt kopiert & zum Teilen bereit.")
+    }
+
     private fun requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -428,7 +601,7 @@ class MainActivity : FragmentActivity() {
         if (granted) {
             dispatchCameraAction(action)
         } else {
-            stateHolder.reportError("Kamerazugriff wird für Scanner & KI-Rep-Zähler benötigt.")
+            stateHolder.reportError("Kamerazugriff wird für Scanner, KI-Fotoanalyse & Rep-Zähler benötigt.")
         }
     }
 
@@ -450,6 +623,8 @@ class MainActivity : FragmentActivity() {
             PendingCameraAction.LIVE_SCANNER -> liveScannerActive = true
             PendingCameraAction.POSE_COUNTER -> poseCounterActive = true
             PendingCameraAction.LEGACY_LABEL -> launchFullResolutionLabelScan()
+            PendingCameraAction.AI_FOOD_PHOTO -> launchAiFoodCamera()
+            PendingCameraAction.AI_BODY_PHOTO -> launchAiBodyCamera()
             PendingCameraAction.NONE -> Unit
         }
     }
@@ -457,16 +632,28 @@ class MainActivity : FragmentActivity() {
     private fun launchFullResolutionLabelScan() {
         val exportsDir = File(cacheDir, EXPORTS_DIR_NAME).apply { mkdirs() }
         val tempFile = File(exportsDir, SCAN_TEMP_FILE_NAME)
-        if (tempFile.exists()) {
-            tempFile.delete()
-        }
+        if (tempFile.exists()) tempFile.delete()
         pendingScanFilePath = tempFile.absolutePath
-        val uri = FileProvider.getUriForFile(
-            this,
-            "${packageName}.fileprovider",
-            tempFile
-        )
+        val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", tempFile)
         scanLabelLauncher.launch(uri)
+    }
+
+    private fun launchAiFoodCamera() {
+        val exportsDir = File(cacheDir, EXPORTS_DIR_NAME).apply { mkdirs() }
+        val tempFile = File(exportsDir, AI_FOOD_TEMP_FILE_NAME)
+        if (tempFile.exists()) tempFile.delete()
+        pendingAiFoodFilePath = tempFile.absolutePath
+        val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", tempFile)
+        aiFoodCameraLauncher.launch(uri)
+    }
+
+    private fun launchAiBodyCamera() {
+        val exportsDir = File(cacheDir, EXPORTS_DIR_NAME).apply { mkdirs() }
+        val tempFile = File(exportsDir, AI_BODY_TEMP_FILE_NAME)
+        if (tempFile.exists()) tempFile.delete()
+        pendingAiBodyFilePath = tempFile.absolutePath
+        val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", tempFile)
+        aiBodyCameraLauncher.launch(uri)
     }
 
     private suspend fun launchStagedExport(suggestedFileName: String, bytes: ByteArray) {
@@ -485,6 +672,49 @@ class MainActivity : FragmentActivity() {
         }
         pendingExportFilePath = stagedFile.absolutePath
         createDocumentLauncher.launch(suggestedFileName)
+    }
+
+    private fun decodeAndCompressJpeg(
+        input: InputStream,
+        maxEdgePx: Int = 1024,
+        jpegQuality: Int = 82
+    ): ByteArray? {
+        val read = readStreamBounded(input, MAX_SCAN_IMAGE_BYTES)
+        val rawBytes = (read as? BoundedReadResult.Success)?.bytes ?: return null
+        if (rawBytes.isEmpty()) return null
+
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, boundsOpts)
+        val srcW = boundsOpts.outWidth
+        val srcH = boundsOpts.outHeight
+        if (srcW <= 0 || srcH <= 0) return null
+
+        var sampleSize = 1
+        while (max(srcW / sampleSize, srcH / sampleSize) > maxEdgePx * 2) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts) ?: return null
+        var scaled: Bitmap? = null
+        return try {
+            val longest = max(decoded.width, decoded.height)
+            val target = if (longest > maxEdgePx) {
+                val ratio = maxEdgePx.toFloat() / longest.toFloat()
+                val nw = (decoded.width * ratio).roundToInt().coerceAtLeast(1)
+                val nh = (decoded.height * ratio).roundToInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(decoded, nw, nh, true).also { scaled = it }
+            } else {
+                decoded
+            }
+            val out = ByteArrayOutputStream()
+            target.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)
+            out.toByteArray()
+        } finally {
+            if (scaled != null && scaled !== decoded) {
+                scaled?.recycle()
+            }
+            decoded.recycle()
+        }
     }
 
     private sealed interface BoundedReadResult {
@@ -510,10 +740,15 @@ class MainActivity : FragmentActivity() {
     private companion object {
         const val EXPORTS_DIR_NAME = "exports"
         const val SCAN_TEMP_FILE_NAME = "scan_temp.jpg"
+        const val AI_FOOD_TEMP_FILE_NAME = "ai_food_temp.jpg"
+        const val AI_BODY_TEMP_FILE_NAME = "ai_body_temp.jpg"
         const val EXPORT_TEMP_FILE_NAME = "pending_export.tmp"
         const val MAX_SCAN_IMAGE_BYTES = 16L * 1024L * 1024L
         const val MAX_BACKUP_IMPORT_BYTES = 64L * 1024L * 1024L
         const val KEY_PENDING_EXPORT_PATH = "pending_export_file_path"
         const val KEY_PENDING_SCAN_PATH = "pending_scan_file_path"
+        const val KEY_PENDING_AI_FOOD_PATH = "pending_ai_food_file_path"
+        const val KEY_PENDING_AI_BODY_PATH = "pending_ai_body_file_path"
+        const val KEY_PENDING_AI_FOOD_HINT = "pending_ai_food_hint"
     }
 }

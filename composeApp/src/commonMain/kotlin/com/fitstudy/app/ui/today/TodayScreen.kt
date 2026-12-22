@@ -1,5 +1,6 @@
 package com.fitstudy.app.ui.today
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -10,15 +11,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,7 +27,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.fitstudy.app.ui.FitStudyUiState
@@ -45,11 +44,12 @@ import com.fitstudy.app.ui.components.formatOneDecimalDe
 import com.fitstudy.app.ui.theme.fitStudyAccents
 import com.fitstudy.shared.domain.dashboard.CoachQuickAction
 import com.fitstudy.shared.domain.dashboard.StreakStatus
+import com.fitstudy.shared.domain.training.ProgramDayPlan
 
 private enum class ChartMetric(val labelDe: String, val unitDe: String) {
     KCAL("Kalorien", "kcal"),
     BURNED("Verbrannt", "kcal"),
-    STUDY("Lernzeit", "Min.")
+    WORKOUTS("Trainings", "Einheiten")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -58,7 +58,9 @@ fun TodayScreen(
     uiState: FitStudyUiState,
     onAddWater: (Int) -> Unit,
     onSelectPeriod: (OverviewPeriod) -> Unit,
-    onNavigateToStudy: () -> Unit,
+    onNavigateToAnalytics: () -> Unit,
+    onNavigateToTraining: () -> Unit,
+    onStartProgramDay: (ProgramDayPlan) -> Unit,
     onCoachAction: (CoachQuickAction) -> Unit = {},
     onStartLiveWorkoutQuick: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -73,6 +75,10 @@ fun TodayScreen(
     val consumedKcal = consumed?.kcal ?: uiState.dailyMacros.kcal
     val targetKcal = targets?.kcal ?: 2200
     val netKcal = consumedKcal - burnedTotal
+
+    val activeProgramDetail = uiState.activeProgramDetail
+    val nextDayIdx = uiState.profile?.activeProgramNextDayIndex ?: 0
+    val nextProgramDay = activeProgramDetail?.days?.getOrNull(nextDayIdx) ?: activeProgramDetail?.days?.firstOrNull()
 
     var chartMetric by remember { mutableStateOf(ChartMetric.KCAL) }
 
@@ -109,12 +115,65 @@ fun TodayScreen(
             }
         }
 
-        // Smart Study x Fitness Coach Hero
+        // Pure-Fitness Smart Coach Hero
         summary?.coachAdvice?.let { advice ->
             CoachHeroCard(
                 advice = advice,
                 onActionClick = { onCoachAction(advice.quickAction) }
             )
+        }
+
+        // Active Verified Workout Program Card
+        ProCard(accentBorder = accents.training) {
+            if (activeProgramDetail != null && nextProgramDay != null) {
+                SectionHeader(
+                    title = "Nächstes Training",
+                    subtitle = "${activeProgramDetail.program.name} · ${activeProgramDetail.program.location}",
+                    icon = FitStudyIcons.Program,
+                    accentColor = accents.training
+                )
+                Text(
+                    text = nextProgramDay.dayTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "${nextProgramDay.exercises.size} Übungen: " +
+                        nextProgramDay.exercises.take(3).mapNotNull { it.exercise?.name }.joinToString(", "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = accents.mutedText
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { onStartProgramDay(nextProgramDay) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Tag starten", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = onNavigateToTraining,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Alle Pläne")
+                    }
+                }
+            } else {
+                SectionHeader(
+                    title = "Verifizierte Trainingspläne",
+                    subtitle = "6 wissenschaftlich strukturierte Gym- & Home-Pläne",
+                    icon = FitStudyIcons.Program,
+                    accentColor = accents.training
+                )
+                Text(
+                    text = "Aktiviere einen Plan (z. B. Push/Pull/Legs, Ganzkörper oder Home-Calisthenics) mit Technik-Skizzen.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = accents.mutedText
+                )
+                OutlinedButton(onClick = onNavigateToTraining, shape = RoundedCornerShape(12.dp)) {
+                    Text("Trainingsplan wählen")
+                }
+            }
         }
 
         // Energie & Makros Hero Card
@@ -123,7 +182,24 @@ fun TodayScreen(
                 title = "Energie & Makros",
                 subtitle = "Tagesziel: $targetKcal kcal",
                 icon = FitStudyIcons.Flame,
-                accentColor = accents.nutrition
+                accentColor = accents.nutrition,
+                trailing = if (summary?.isAdaptiveTargetActive == true) {
+                    {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = accents.training.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, accents.training.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = "Adaptiv",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = accents.training,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                } else null
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -181,7 +257,7 @@ fun TodayScreen(
                     label = "Fett",
                     currentG = consumed?.fatGrams ?: 0.0,
                     targetG = targets?.fatGrams ?: 70,
-                    accentColor = accents.study,
+                    accentColor = accents.sleep,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -248,7 +324,7 @@ fun TodayScreen(
             }
         }
 
-        // Faire Wochen-Streaks
+        // Trainings-Streak & Analyse Check-in Tile
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -260,27 +336,48 @@ fun TodayScreen(
                 accentColor = accents.training,
                 modifier = Modifier.weight(1f)
             )
-            StreakProCard(
-                title = "Lernen",
-                streak = summary?.studyStreak,
-                detail = "${summary?.studyMinutesToday ?: 0} Min. heute",
-                accentColor = accents.study,
+            ProCard(
+                accentBorder = accents.water,
+                onClick = onNavigateToAnalytics,
                 modifier = Modifier.weight(1f)
-            )
+            ) {
+                Text(
+                    text = "Analyse & TDEE",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = accents.mutedText
+                )
+                Text(
+                    text = "Check-in",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = accents.water
+                )
+                Text(
+                    text = "Adaptiver TDEE, Muskelvolumen & KI-Coach",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Öffnen →",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = accents.water,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
         }
 
-        // 7-Tage-Trend Chart
+        // 7-Tage-Trend Chart (Pure Fitness)
         val bars = summary?.dailyBarsLast7Days.orEmpty()
         if (bars.isNotEmpty()) {
             ProCard {
                 SectionHeader(
                     title = "7-Tage-Verlauf",
-                    subtitle = "Aktivität im Wochenvergleich",
-                    icon = FitStudyIcons.Today,
+                    subtitle = "Fitness-Aktivität im Wochenvergleich",
+                    icon = FitStudyIcons.Analytics,
                     accentColor = when (chartMetric) {
                         ChartMetric.KCAL -> accents.nutrition
                         ChartMetric.BURNED -> accents.training
-                        ChartMetric.STUDY -> accents.study
+                        ChartMetric.WORKOUTS -> accents.water
                     }
                 )
                 FlowRow(
@@ -301,13 +398,13 @@ fun TodayScreen(
                         when (chartMetric) {
                             ChartMetric.KCAL -> bar.consumedKcal
                             ChartMetric.BURNED -> bar.burnedKcal
-                            ChartMetric.STUDY -> bar.studyMinutes
+                            ChartMetric.WORKOUTS -> bar.workoutsCount
                         }
                     },
                     accentColor = when (chartMetric) {
                         ChartMetric.KCAL -> accents.nutrition
                         ChartMetric.BURNED -> accents.training
-                        ChartMetric.STUDY -> accents.study
+                        ChartMetric.WORKOUTS -> accents.water
                     },
                     unitLabel = chartMetric.unitDe
                 )
@@ -331,46 +428,7 @@ fun TodayScreen(
             }
         }
 
-        // Nächste Prüfung
-        ProCard(accentBorder = accents.study) {
-            SectionHeader(
-                title = "Nächste Prüfung",
-                icon = FitStudyIcons.Study,
-                accentColor = accents.study
-            )
-            val exam = summary?.nextExam
-            if (exam == null) {
-                Text(
-                    text = "Noch keine Prüfung eingetragen.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = accents.mutedText
-                )
-                OutlinedButton(onClick = onNavigateToStudy, shape = RoundedCornerShape(12.dp)) {
-                    Text("Prüfung anlegen")
-                }
-            } else {
-                Text(
-                    text = "${exam.title} · in ${exam.daysRemaining} Tagen (${formatDateDe(exam.examDate)})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                LinearProgressIndicator(
-                    progress = { exam.progressFraction.toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(999.dp)),
-                    color = accents.study
-                )
-                Text(
-                    text = "${formatOneDecimalDe(exam.loggedHours)} / ${formatOneDecimalDe(exam.targetHours)} Std. gelernt",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = accents.mutedText
-                )
-            }
-        }
-
-        // Perioden-Übersicht (7 / 30 Tage)
+        // Perioden-Übersicht (7 / 30 Tage — rein Fitness)
         ProCard {
             SectionHeader(
                 title = "Zeitraum-Übersicht",
@@ -398,10 +456,10 @@ fun TodayScreen(
                         modifier = Modifier.weight(1f)
                     )
                     StatTile(
-                        label = "Lernzeit",
-                        value = "${overview.totalStudyMinutes}m",
-                        sublabel = "Gesamt",
-                        accentColor = accents.study,
+                        label = "Ø Kalorien",
+                        value = "${overview.avgDailyKcal}",
+                        sublabel = "kcal / Tag",
+                        accentColor = accents.nutrition,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -410,16 +468,16 @@ fun TodayScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     StatTile(
-                        label = "Ø Kalorien",
-                        value = "${overview.avgDailyKcal}",
-                        sublabel = "kcal / Tag",
-                        accentColor = accents.nutrition,
+                        label = "Ø Schlaf",
+                        value = "${formatOneDecimalDe(overview.avgSleepHours)} h",
+                        sublabel = "pro Nacht",
+                        accentColor = accents.sleep,
                         modifier = Modifier.weight(1f)
                     )
                     StatTile(
-                        label = "Ø Schlaf",
-                        value = "${formatOneDecimalDe(overview.avgSleepHours)} h",
-                        sublabel = "Ø ${overview.avgDailyWaterMl} ml Wasser",
+                        label = "Ø Wasser",
+                        value = "${overview.avgDailyWaterMl}",
+                        sublabel = "ml / Tag",
                         accentColor = accents.water,
                         modifier = Modifier.weight(1f)
                     )

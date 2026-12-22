@@ -1,5 +1,6 @@
 package com.fitstudy.app.ui.training
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -30,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fitstudy.app.ui.FitStudyRootStateHolder
 import com.fitstudy.app.ui.FitStudyUiState
+import com.fitstudy.app.ui.components.ExercisePreviewSheetContent
 import com.fitstudy.app.ui.components.FitStudyIcons
 import com.fitstudy.app.ui.components.ProCard
 import com.fitstudy.app.ui.components.SectionHeader
@@ -55,9 +58,16 @@ import com.fitstudy.app.ui.components.parseIntSafe
 import com.fitstudy.app.ui.theme.fitStudyAccents
 import com.fitstudy.shared.db.ExerciseEntity
 import com.fitstudy.shared.domain.training.PrType
+import com.fitstudy.shared.domain.training.ProgramDayPlan
 import com.fitstudy.shared.domain.training.WorkoutType
 import com.fitstudy.shared.ports.TimerKind
 import kotlin.math.roundToInt
+
+private enum class ProgramEnvFilter(val labelDe: String, val envKey: String?) {
+    ALL("Alle", null),
+    GYM("Gym", "GYM"),
+    HOME("Home", "HOME")
+}
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -70,6 +80,11 @@ fun TrainingScreen(
     onFinishLiveWorkout: (String?, Double?, String) -> Unit,
     onDiscardLiveWorkout: () -> Unit,
     onOpenPoseCounter: () -> Unit,
+    onSelectProgram: (String) -> Unit,
+    onActivateProgram: (String) -> Unit,
+    onStartProgramDay: (ProgramDayPlan) -> Unit,
+    onFindSwapCandidates: suspend (Long) -> List<ExerciseEntity>,
+    onSwapLiveQueueExercise: (Int, ExerciseEntity) -> Unit,
     onSearchExercises: (String) -> Unit,
     onToggleFavorite: (Long) -> Unit,
     onAddDraftSet: (ExerciseEntity, Double, Int, Boolean) -> Unit,
@@ -85,6 +100,11 @@ fun TrainingScreen(
     val accents = MaterialTheme.fitStudyAccents
     var searchInput by remember { mutableStateOf(uiState.exerciseSearchQuery) }
     var selectedExercise by remember { mutableStateOf<ExerciseEntity?>(null) }
+    var previewExercise by remember { mutableStateOf<ExerciseEntity?>(null) }
+    var swapQueueRequest by remember { mutableStateOf<Pair<Int, ExerciseEntity>?>(null) }
+    var swapCandidates by remember { mutableStateOf<List<ExerciseEntity>>(emptyList()) }
+    var envFilter by remember { mutableStateOf(ProgramEnvFilter.ALL) }
+
     var weightInput by remember { mutableStateOf("60") }
     var repsInput by remember { mutableStateOf("8") }
     var sessionTitle by remember { mutableStateOf("") }
@@ -98,12 +118,29 @@ fun TrainingScreen(
     var stress by remember { mutableFloatStateOf(2f) }
     var energy by remember { mutableFloatStateOf(4f) }
 
-    val activeExercise = selectedExercise ?: uiState.favoriteExercises.firstOrNull() ?: uiState.exerciseCatalog.firstOrNull()
+    LaunchedEffect(swapQueueRequest) {
+        val req = swapQueueRequest
+        swapCandidates = if (req != null) {
+            onFindSwapCandidates(req.second.id)
+        } else {
+            emptyList()
+        }
+    }
+
+    val activeExercise = selectedExercise
+        ?: uiState.liveSessionQueue.firstOrNull()?.exercise
+        ?: uiState.favoriteExercises.firstOrNull()
+        ?: uiState.exerciseCatalog.firstOrNull()
     val activeWorkout = uiState.activeWorkout
     val eatenTodayKcal = uiState.dailyMacros.kcal
     val totalBurnedWithLive = uiState.burnedKcalToday + uiState.activeWorkoutBurnedKcal
     val netTodayKcal = eatenTodayKcal - totalBurnedWithLive
     val targetKcal = uiState.dashboardSummary?.targets?.kcal ?: 2200
+
+    val filteredPrograms = remember(uiState.workoutPrograms, envFilter) {
+        if (envFilter.envKey == null) uiState.workoutPrograms
+        else uiState.workoutPrograms.filter { it.location.equals(envFilter.envKey, ignoreCase = true) }
+    }
 
     Column(
         modifier = modifier
@@ -121,7 +158,7 @@ fun TrainingScreen(
             Column {
                 Text("Training", style = MaterialTheme.typography.headlineLarge)
                 Text(
-                    text = "Live-Session · MET-Kalorien · KI-Rep-Zähler",
+                    text = "Pläne · Technik-Skizzen · Live-Session · KI-Zähler",
                     style = MaterialTheme.typography.labelMedium,
                     color = accents.mutedText
                 )
@@ -182,7 +219,7 @@ fun TrainingScreen(
                 ) {
                     Icon(FitStudyIcons.Play, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Training jetzt starten", fontWeight = FontWeight.Bold)
+                    Text("Freies Training starten", fontWeight = FontWeight.Bold)
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -236,7 +273,6 @@ fun TrainingScreen(
                     }
                 }
 
-                // Giant Live Stopwatch
                 Text(
                     text = formatElapsedHhMmSs(uiState.activeWorkoutElapsedSeconds),
                     fontSize = 44.sp,
@@ -244,7 +280,6 @@ fun TrainingScreen(
                     color = accents.training
                 )
 
-                // Live Energy Comparison: Burned vs Eaten Today vs Net
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -270,6 +305,54 @@ fun TrainingScreen(
                         accentColor = accents.water,
                         modifier = Modifier.weight(1f)
                     )
+                }
+
+                // Live Program Queue with Ephemeral 1-Tap Swap + Sketch Preview
+                if (uiState.liveSessionQueue.isNotEmpty()) {
+                    Text(
+                        text = "Geplante Übungen (Tausch gilt nur für heute)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = accents.training
+                    )
+                    uiState.liveSessionQueue.forEachIndexed { idx, item ->
+                        val ex = item.exercise
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = if (activeExercise?.id == ex?.id) BorderStroke(1.dp, accents.training) else null,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${idx + 1}. ${ex?.name ?: item.spec.exerciseCanonicalId}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "${item.spec.targetSets} × ${item.spec.repRange} · Pause ${item.spec.restSeconds}s",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = accents.mutedText
+                                    )
+                                }
+                                if (ex != null) {
+                                    Row {
+                                        TextButton(onClick = { previewExercise = ex }) { Text("Skizze") }
+                                        TextButton(onClick = { swapQueueRequest = idx to ex }) { Text("Tauschen") }
+                                        TextButton(onClick = { selectedExercise = ex }) {
+                                            Text(if (activeExercise?.id == ex.id) "Aktiv" else "Wählen")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 if (activeWorkout.workoutType == WorkoutType.ENDURANCE_MANUAL) {
@@ -345,13 +428,161 @@ fun TrainingScreen(
             }
         }
 
+        // VERIFIZIERTE TRAININGSPLÄNE (GYM & HOME)
+        if (uiState.workoutPrograms.isNotEmpty()) {
+            ProCard(accentBorder = accents.water) {
+                SectionHeader(
+                    title = "Verifizierte Trainingspläne (${filteredPrograms.size})",
+                    subtitle = "Mit animierter 2-Phasen-Technik-Skizze pro Übung",
+                    icon = FitStudyIcons.Program,
+                    accentColor = accents.water
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ProgramEnvFilter.entries.forEach { f ->
+                        FilterChip(
+                            selected = envFilter == f,
+                            onClick = { envFilter = f },
+                            label = { Text(f.labelDe) }
+                        )
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    filteredPrograms.forEach { prog ->
+                        val isSelected = uiState.selectedProgramDetail?.program?.id == prog.id
+                        val isActive = uiState.profile?.activeProgramId == prog.id
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onSelectProgram(prog.id) },
+                            label = {
+                                Text(
+                                    (if (isActive) "★ " else "") + "${prog.name} (${prog.daysPerWeek}×/Wo.)"
+                                )
+                            }
+                        )
+                    }
+                }
+
+                uiState.selectedProgramDetail?.let { detail ->
+                    val prog = detail.program
+                    val isActive = uiState.profile?.activeProgramId == prog.id
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = prog.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "${prog.location} · ${prog.level} · ${prog.daysPerWeek} Tage/Woche",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = accents.water
+                                    )
+                                }
+                                if (isActive) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = accents.training.copy(alpha = 0.2f)
+                                    ) {
+                                        Text(
+                                            text = "Aktiv",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = accents.training,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = { onActivateProgram(prog.id) },
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) { Text("Aktivieren") }
+                                }
+                            }
+                            Text(prog.description, style = MaterialTheme.typography.bodySmall)
+                            detail.days.forEach { day ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = day.dayTitle,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Button(
+                                                onClick = { onStartProgramDay(day) },
+                                                shape = RoundedCornerShape(10.dp)
+                                            ) { Text("Starten") }
+                                        }
+                                        day.exercises.forEach { item ->
+                                            val ex = item.exercise
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "• ${ex?.name ?: item.spec.exerciseCanonicalId} (${item.spec.targetSets}×${item.spec.repRange})",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                if (ex != null) {
+                                                    TextButton(onClick = { previewExercise = ex }) {
+                                                        Text("Skizze")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Satz-Logger & Progression Feedback
         ProCard {
             SectionHeader(
                 title = "Sätze erfassen (${uiState.draftSets.size})",
                 subtitle = activeExercise?.name ?: "Wähle unten eine Übung",
                 icon = FitStudyIcons.Training,
-                accentColor = accents.training
+                accentColor = accents.training,
+                trailing = if (activeExercise != null) {
+                    {
+                        TextButton(onClick = { previewExercise = activeExercise }) {
+                            Text("Skizze")
+                        }
+                    }
+                } else null
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -463,11 +694,8 @@ fun TrainingScreen(
             )
             val timer = uiState.activeTimer
             if (timer != null) {
-                val isPomodoroTimer = timer.kind == TimerKind.STUDY_POMODORO_FOCUS ||
-                    timer.kind == TimerKind.STUDY_POMODORO_BREAK
-                val prefix = if (isPomodoroTimer) "Lern-Timer: " else ""
                 Text(
-                    text = "$prefix${timer.label} · ${formatCountdownMmSs(uiState.activeTimerRemainingSeconds)}",
+                    text = "${timer.label} · ${formatCountdownMmSs(uiState.activeTimerRemainingSeconds)}",
                     style = MaterialTheme.typography.headlineMedium,
                     color = accents.training
                 )
@@ -523,7 +751,7 @@ fun TrainingScreen(
             }
         }
 
-        // Übungskatalog & Favoriten
+        // Übungskatalog & Favoriten (alle mit 2-Phasen-Skizze!)
         OutlinedTextField(
             value = searchInput,
             onValueChange = {
@@ -541,16 +769,18 @@ fun TrainingScreen(
                     exercise = fav,
                     isSelected = activeExercise?.id == fav.id,
                     onSelect = { selectedExercise = fav },
+                    onPreview = { previewExercise = fav },
                     onToggleFavorite = { onToggleFavorite(fav.id) }
                 )
             }
         }
         Text("Katalog (${uiState.exerciseCatalog.size})", style = MaterialTheme.typography.titleMedium)
-        uiState.exerciseCatalog.take(10).forEach { exercise ->
+        uiState.exerciseCatalog.take(12).forEach { exercise ->
             ExerciseProRow(
                 exercise = exercise,
                 isSelected = activeExercise?.id == exercise.id,
                 onSelect = { selectedExercise = exercise },
+                onPreview = { previewExercise = exercise },
                 onToggleFavorite = { onToggleFavorite(exercise.id) }
             )
         }
@@ -580,6 +810,69 @@ fun TrainingScreen(
         }
 
         Spacer(Modifier.height(12.dp))
+    }
+
+    // Exercise 2-Phase Form Sketch Preview Sheet
+    previewExercise?.let { ex ->
+        ModalBottomSheet(onDismissRequest = { previewExercise = null }) {
+            ExercisePreviewSheetContent(
+                exercise = ex,
+                onAddToWorkout = { selectedExercise = ex },
+                onOpenPoseCounter = onOpenPoseCounter,
+                onDismiss = { previewExercise = null }
+            )
+        }
+    }
+
+    // Ephemeral Live Exercise Swap Sheet
+    swapQueueRequest?.let { (queueIdx, currentEx) ->
+        ModalBottomSheet(onDismissRequest = { swapQueueRequest = null }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Übung für heute tauschen", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "Ersatz für '${currentEx.name}' (${currentEx.primaryMuscle}) – dein Trainingsplan bleibt unverändert.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = accents.mutedText
+                )
+                if (swapCandidates.isEmpty()) {
+                    Text("Keine Alternativen gefunden.", color = accents.mutedText)
+                } else {
+                    swapCandidates.forEach { alt ->
+                        ProCard(onClick = {
+                            onSwapLiveQueueExercise(queueIdx, alt)
+                            selectedExercise = alt
+                            swapQueueRequest = null
+                        }) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(alt.name, style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        text = "${alt.primaryMuscle} · ${alt.equipment}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = accents.mutedText
+                                    )
+                                }
+                                Text("Wählen →", color = accents.training, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+                OutlinedButton(
+                    onClick = { swapQueueRequest = null },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Abbrechen") }
+                Spacer(Modifier.height(14.dp))
+            }
+        }
     }
 
     // Manual Workout Bottom Sheet (secondary option)
@@ -677,6 +970,7 @@ private fun ExerciseProRow(
     exercise: ExerciseEntity,
     isSelected: Boolean,
     onSelect: () -> Unit,
+    onPreview: () -> Unit,
     onToggleFavorite: () -> Unit
 ) {
     val accents = MaterialTheme.fitStudyAccents
@@ -698,6 +992,7 @@ private fun ExerciseProRow(
                 )
             }
             Row {
+                TextButton(onClick = onPreview) { Text("Skizze") }
                 TextButton(onClick = onToggleFavorite) {
                     Text(if (exercise.isFavorite) "★" else "☆", color = accents.nutrition)
                 }

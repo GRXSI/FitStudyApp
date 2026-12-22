@@ -1,5 +1,6 @@
 package com.fitstudy.app.ui.nutrition
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,18 +59,42 @@ import com.fitstudy.shared.core.CanonicalUnit
 import com.fitstudy.shared.db.FoodItemEntity
 import com.fitstudy.shared.domain.nutrition.RecipeIngredientDraft
 import com.fitstudy.shared.domain.nutrition.RecipePantryMatch
+import com.fitstudy.shared.ports.AiMealAnalysisResult
+import com.fitstudy.shared.ports.MealPlanRequest
 import kotlin.math.roundToInt
 
 private val MEAL_SLOTS = listOf("FRÜHSTÜCK", "MITTAG", "ABEND", "SNACK")
 
+private val WORLD_CUISINE_OPTIONS = listOf(
+    "Syrisch & Levantinisch",
+    "Arabisch",
+    "Deutsch & DACH",
+    "Türkisch",
+    "Europäisch & Mediterran",
+    "Asiatisch"
+)
+
+private val DIET_OPTIONS = listOf(
+    "Halal",
+    "High-Protein",
+    "Vegetarisch",
+    "Vegan",
+    "Low-Carb",
+    "Laktosefrei",
+    "Glutenfrei"
+)
+
+private val BUDGET_STYLES = listOf("Studenten-Budget", "Standard", "Schnell (<15 Min.)")
+
 private enum class NutritionSection(val labelDe: String) {
     DIARY("Tagebuch"),
-    PANTRY_RECIPES("Vorrat & Rezepte"),
-    SHOPPING("Einkaufsliste")
+    AI_SCAN("KI-Scan"),
+    MEAL_PLAN("Essensplan"),
+    PANTRY_SHOPPING("Vorrat & Einkauf")
 }
 
 private enum class FoodSearchSource(val labelDe: String) {
-    OFFLINE("Offline-Katalog"),
+    OFFLINE("Weltküche Offline"),
     ONLINE("Online (Open Food Facts)")
 }
 
@@ -82,6 +109,14 @@ fun NutritionScreen(
     onLogManualFood: (String, Int, Double, Double, Double, Double, String) -> Unit,
     onLookupBarcode: (String) -> Unit,
     onOpenLiveScanner: () -> Unit,
+    onCaptureFoodPhoto: (String?) -> Unit,
+    onPickFoodPhoto: (String?) -> Unit,
+    onAnalyzeFoodText: (String) -> Unit,
+    onLogAiMealAnalysis: (AiMealAnalysisResult, Double, String) -> Unit,
+    onGenerateMealPlan: (MealPlanRequest) -> Unit,
+    onLogMealPlanItemToday: (Long) -> Unit,
+    onAddMealPlanToShoppingList: (Long, Int?) -> Unit,
+    onNavigateToAiSettings: () -> Unit,
     onSaveRecipe: (String, Int, List<RecipeIngredientDraft>) -> Unit,
     onUpsertPantryItem: (FoodItemEntity, Double, CanonicalUnit) -> Unit,
     onRemovePantryItem: (Long) -> Unit,
@@ -103,6 +138,20 @@ fun NutritionScreen(
     var onlineInput by remember { mutableStateOf(uiState.onlineFoodSearchQuery) }
     var barcodeInput by remember { mutableStateOf("") }
 
+    // KI-Scan State
+    var aiFoodTextInput by remember { mutableStateOf("") }
+    var aiPhotoHintInput by remember { mutableStateOf("") }
+    var aiPortionMultiplier by remember(uiState.lastAiMealAnalysis) { mutableDoubleStateOf(1.0) }
+
+    // Meal Plan Builder State
+    var planDays by remember { mutableIntStateOf(3) }
+    var planMealsPerDay by remember { mutableIntStateOf(3) }
+    var selectedCuisines by remember { mutableStateOf(setOf("Syrisch & Levantinisch", "Deutsch & DACH")) }
+    var selectedDiets by remember { mutableStateOf(setOf("Halal", "High-Protein")) }
+    var selectedBudgetStyle by remember { mutableStateOf("Standard") }
+    var planExclusions by remember { mutableStateOf("") }
+    var selectedPlanDayTab by remember { mutableIntStateOf(1) }
+
     LaunchedEffect(uiState.foodSearchQuery) {
         searchInput = uiState.foodSearchQuery
     }
@@ -110,6 +159,11 @@ fun NutritionScreen(
         if (uiState.barcodeStatus != null) {
             activeSection = NutritionSection.DIARY
             searchSource = FoodSearchSource.OFFLINE
+        }
+    }
+    LaunchedEffect(uiState.lastAiMealAnalysis) {
+        if (uiState.lastAiMealAnalysis != null) {
+            activeSection = NutritionSection.AI_SCAN
         }
     }
 
@@ -125,6 +179,7 @@ fun NutritionScreen(
     val burnedTotal = uiState.burnedKcalToday + uiState.activeWorkoutBurnedKcal
     val netKcal = uiState.dailyMacros.kcal - burnedTotal
     val openShopCount = uiState.shoppingItems.count { !it.checked }
+    val targets = uiState.dashboardSummary?.targets
 
     Column(
         modifier = modifier
@@ -133,31 +188,31 @@ fun NutritionScreen(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Header + Live Scan Quick Action
+        // Header + KI-Foto Quick Button
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text("Ernährung", style = MaterialTheme.typography.headlineLarge)
                 Text(
-                    text = "Offline-Katalog · Live-Scanner · Vorrat",
+                    text = "Weltküche · KI-Foto-Scan · Essensplan · Vorrat",
                     style = MaterialTheme.typography.labelMedium,
                     color = accents.mutedText
                 )
             }
             Button(
-                onClick = onOpenLiveScanner,
+                onClick = { activeSection = NutritionSection.AI_SCAN },
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Icon(
-                    imageVector = FitStudyIcons.Scanner,
+                    imageVector = FitStudyIcons.CameraAi,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(Modifier.width(6.dp))
-                Text("Scannen")
+                Text("KI-Scan")
             }
         }
 
@@ -214,7 +269,7 @@ fun NutritionScreen(
             }
         }
 
-        // Section Switcher (Tagebuch / Vorrat & Rezepte / Einkaufsliste)
+        // 4 Clean Segments: Tagebuch / KI-Scan / Essensplan / Vorrat & Einkauf
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -222,9 +277,8 @@ fun NutritionScreen(
         ) {
             NutritionSection.entries.forEach { section ->
                 val label = when (section) {
-                    NutritionSection.DIARY -> section.labelDe
-                    NutritionSection.PANTRY_RECIPES -> "${section.labelDe} (${uiState.pantryItems.size})"
-                    NutritionSection.SHOPPING -> "${section.labelDe} ($openShopCount)"
+                    NutritionSection.PANTRY_SHOPPING -> "${section.labelDe} ($openShopCount)"
+                    else -> section.labelDe
                 }
                 FilterChip(
                     selected = activeSection == section,
@@ -236,7 +290,6 @@ fun NutritionScreen(
 
         when (activeSection) {
             NutritionSection.DIARY -> {
-                // Meal Slot Chips
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -254,8 +307,8 @@ fun NutritionScreen(
                 // Live Scanner & EAN Lookup Card
                 ProCard {
                     SectionHeader(
-                        title = "Live-Scanner & Barcode",
-                        subtitle = "Kamera-Barcode oder EU-Nährwertetikett",
+                        title = "Barcode & Nährwertetikett",
+                        subtitle = "Kamera-Barcode oder EU-Etikett (ML Kit)",
                         icon = FitStudyIcons.Scanner,
                         accentColor = accents.nutrition
                     )
@@ -268,7 +321,7 @@ fun NutritionScreen(
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text("Kamera Live-Scan")
+                            Text("Barcode-Scan")
                         }
                         OutlinedButton(
                             onClick = { showManualSheet = true },
@@ -311,7 +364,7 @@ fun NutritionScreen(
                     }
                 }
 
-                // Search Source Toggle (Offline vs Online Open Food Facts)
+                // Search Source Toggle (Weltküche Offline vs Online Open Food Facts)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FoodSearchSource.entries.forEach { src ->
                         FilterChip(
@@ -329,11 +382,11 @@ fun NutritionScreen(
                             searchInput = it
                             onSearchFoods(it)
                         },
-                        label = { Text("Lebensmittel im Offline-Katalog suchen") },
+                        label = { Text("Suche (z. B. Makloubeh, مقلوبة, Fattoush, Käsespätzle)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    uiState.foodSearchResults.take(12).forEach { food ->
+                    uiState.foodSearchResults.take(15).forEach { food ->
                         FoodCatalogRow(
                             food = food,
                             onLogClick = { logSheetFood = food to false },
@@ -411,7 +464,563 @@ fun NutritionScreen(
                 }
             }
 
-            NutritionSection.PANTRY_RECIPES -> {
+            NutritionSection.AI_SCAN -> {
+                ProCard(accentBorder = accents.training) {
+                    SectionHeader(
+                        title = "Weltküche KI-Essenserkennung",
+                        subtitle = "Syrisch, Arabisch, Deutsch, Europäisch, Türkisch, Asiatisch & mehr",
+                        icon = FitStudyIcons.CameraAi,
+                        accentColor = accents.training
+                    )
+                    if (!uiState.hasApiKeyForActiveProvider) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = accents.nutrition.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, accents.nutrition.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "KI-Anbieter (${uiState.aiProvider.name}) noch ohne API-Key",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = accents.nutrition
+                                )
+                                Text(
+                                    text = "Hinterlege im Profil deinen kostenlosen Gemini-Key oder OpenAI-Key. 64+ Weltküche-Gerichte findest du auch 100 % offline im Tab 'Tagebuch'.",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                OutlinedButton(onClick = onNavigateToAiSettings) {
+                                    Text("KI-Einstellungen öffnen")
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = aiPhotoHintInput,
+                        onValueChange = { aiPhotoHintInput = it },
+                        label = { Text("Optionaler Hinweis fürs Foto (z. B. 'syrische Makloubeh, wenig Öl')") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            enabled = !uiState.isAnalyzingFood,
+                            onClick = { onCaptureFoodPhoto(aiPhotoHintInput.ifBlank { null }) },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            if (uiState.isAnalyzingFood) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Text("Foto aufnehmen", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        OutlinedButton(
+                            enabled = !uiState.isAnalyzingFood,
+                            onClick = { onPickFoodPhoto(aiPhotoHintInput.ifBlank { null }) },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Aus Galerie")
+                        }
+                    }
+
+                    Text("Oder Gericht per Text analysieren (DE / EN / العربية)", style = MaterialTheme.typography.labelLarge)
+                    OutlinedTextField(
+                        value = aiFoodTextInput,
+                        onValueChange = { aiFoodTextInput = it },
+                        label = { Text("z. B. '1 Teller Kibbeh mit Fattoush' oder 'مقلوبة دجاج'") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
+                        enabled = !uiState.isAnalyzingFood && aiFoodTextInput.isNotBlank(),
+                        onClick = { onAnalyzeFoodText(aiFoodTextInput) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Gericht per KI analysieren")
+                    }
+                }
+
+                // Active AI Meal Analysis Result Card
+                uiState.lastAiMealAnalysis?.let { result ->
+                    val scaledKcal = (result.totalKcal * aiPortionMultiplier).roundToInt()
+                    val scaledP = result.proteinG * aiPortionMultiplier
+                    val scaledC = result.carbsG * aiPortionMultiplier
+                    val scaledF = result.fatG * aiPortionMultiplier
+                    ProCard(accentBorder = accents.nutrition) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(result.dishName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                Text(result.cuisineTag, style = MaterialTheme.typography.labelMedium, color = accents.water)
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = accents.training.copy(alpha = 0.2f)
+                            ) {
+                                Text(
+                                    text = "Score ${result.qualityScore}/100",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = accents.training,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        // Editable Portion Multiplier
+                        Text("Portionsgröße anpassen", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(0.5 to "0,5×", 1.0 to "1×", 1.5 to "1,5×", 2.0 to "2×").forEach { (mult, lbl) ->
+                                FilterChip(
+                                    selected = aiPortionMultiplier == mult,
+                                    onClick = { aiPortionMultiplier = mult },
+                                    label = { Text(lbl) }
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            StatTile(
+                                label = "Kalorien",
+                                value = "$scaledKcal",
+                                sublabel = "kcal",
+                                accentColor = accents.nutrition,
+                                modifier = Modifier.weight(1f)
+                            )
+                            StatTile(
+                                label = "Makros",
+                                value = "E ${scaledP.roundToInt()}g",
+                                sublabel = "KH ${scaledC.roundToInt()}g · F ${scaledF.roundToInt()}g",
+                                accentColor = accents.training,
+                                modifier = Modifier.weight(1.3f)
+                            )
+                        }
+
+                        if (result.components.isNotEmpty()) {
+                            Text("Erkannte Bestandteile", style = MaterialTheme.typography.labelLarge)
+                            result.components.forEach { comp ->
+                                Text(
+                                    text = "• ${comp.name}: ca. ${(comp.estimatedGrams * aiPortionMultiplier).roundToInt()} g (${(comp.kcal * aiPortionMultiplier).roundToInt()} kcal)",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+
+                        if (result.verdictDe.isNotBlank()) {
+                            Text(result.verdictDe, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        if (result.tipsDe.isNotEmpty()) {
+                            Text("Optimierungstipps", style = MaterialTheme.typography.labelLarge, color = accents.training)
+                            result.tipsDe.forEach { tip ->
+                                Text("• $tip", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            MEAL_SLOTS.forEach { slot ->
+                                FilterChip(
+                                    selected = selectedSlot == slot,
+                                    onClick = { selectedSlot = slot },
+                                    label = { Text(slot.lowercase().replaceFirstChar { it.uppercase() }) }
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = { onLogAiMealAnalysis(result, aiPortionMultiplier, selectedSlot) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Ins Tagebuch übernehmen ($selectedSlot)", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                // Recent AI Food Analyses History
+                if (uiState.aiMealHistory.isNotEmpty()) {
+                    ProCard {
+                        SectionHeader(
+                            title = "Letzte KI-Analysen (${uiState.aiMealHistory.size})",
+                            icon = FitStudyIcons.Sparkle,
+                            accentColor = accents.water
+                        )
+                        uiState.aiMealHistory.take(6).forEach { hist ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(hist.dishName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = "${hist.dateIso} · ${hist.cuisineTag} · Score ${hist.qualityScore}/100",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = accents.mutedText
+                                    )
+                                }
+                                Text(
+                                    text = "${hist.kcal} kcal",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = accents.nutrition
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            NutritionSection.MEAL_PLAN -> {
+                ProCard(accentBorder = accents.training) {
+                    SectionHeader(
+                        title = "Personalisierter Essensplan",
+                        subtitle = "KI-Generator (${uiState.aiProvider.name}) mit sofortigem Offline-Fallback",
+                        icon = FitStudyIcons.ChefHat,
+                        accentColor = accents.training
+                    )
+                    Text(
+                        text = "Ziel: ${targets?.kcal ?: 2200} kcal · E ${targets?.proteinGrams ?: 140}g · KH ${targets?.carbsGrams ?: 230}g · F ${targets?.fatGrams ?: 70}g",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accents.training
+                    )
+
+                    Text("Dauer & Mahlzeiten pro Tag", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(1, 3, 7).forEach { d ->
+                            FilterChip(
+                                selected = planDays == d,
+                                onClick = { planDays = d },
+                                label = { Text("$d Tag${if (d > 1) "e" else ""}") }
+                            )
+                        }
+                        listOf(3, 4, 5).forEach { m ->
+                            FilterChip(
+                                selected = planMealsPerDay == m,
+                                onClick = { planMealsPerDay = m },
+                                label = { Text("$m Mahlz.") }
+                            )
+                        }
+                    }
+
+                    Text("Gewünschte Küchen", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        WORLD_CUISINE_OPTIONS.forEach { c ->
+                            val selected = c in selectedCuisines
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    selectedCuisines = if (selected && selectedCuisines.size > 1) {
+                                        selectedCuisines - c
+                                    } else {
+                                        selectedCuisines + c
+                                    }
+                                },
+                                label = { Text(c) }
+                            )
+                        }
+                    }
+
+                    Text("Ernährungsform", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        DIET_OPTIONS.forEach { d ->
+                            val selected = d in selectedDiets
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    selectedDiets = if (selected) selectedDiets - d else selectedDiets + d
+                                },
+                                label = { Text(d) }
+                            )
+                        }
+                    }
+
+                    Text("Budget & Zeit", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        BUDGET_STYLES.forEach { b ->
+                            FilterChip(
+                                selected = selectedBudgetStyle == b,
+                                onClick = { selectedBudgetStyle = b },
+                                label = { Text(b) }
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = planExclusions,
+                        onValueChange = { planExclusions = it },
+                        label = { Text("Ausschlüsse / Allergien (optional, z. B. Erdnüsse)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Button(
+                        enabled = !uiState.isGeneratingMealPlan,
+                        onClick = {
+                            selectedPlanDayTab = 1
+                            onGenerateMealPlan(
+                                MealPlanRequest(
+                                    targetKcal = targets?.kcal ?: 2200,
+                                    targetProteinG = targets?.proteinGrams ?: 140,
+                                    targetCarbsG = targets?.carbsGrams ?: 230,
+                                    targetFatG = targets?.fatGrams ?: 70,
+                                    daysCount = planDays,
+                                    mealsPerDay = planMealsPerDay,
+                                    cuisines = selectedCuisines.toList(),
+                                    diets = selectedDiets.toList(),
+                                    budgetStyle = selectedBudgetStyle,
+                                    exclusions = planExclusions.trim()
+                                )
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        if (uiState.isGeneratingMealPlan) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text("Essensplan erstellen", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                // Latest Saved Meal Plan Display
+                uiState.latestMealPlan?.let { stored ->
+                    val plan = stored.plan
+                    val distinctDays = stored.items.map { it.dayIndex }.distinct().sorted()
+                    val activeDay = if (selectedPlanDayTab in distinctDays) selectedPlanDayTab else (distinctDays.firstOrNull() ?: 1)
+                    val itemsForDay = stored.items.filter { it.dayIndex == activeDay }
+
+                    ProCard(accentBorder = accents.nutrition) {
+                        SectionHeader(
+                            title = plan.title,
+                            subtitle = "${if (plan.generatedByAi) "KI-Plan" else "Offline-Plan"} · ${plan.targetKcal} kcal/Tag",
+                            icon = FitStudyIcons.ChefHat,
+                            accentColor = accents.nutrition
+                        )
+                        if (distinctDays.size > 1) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                distinctDays.forEach { d ->
+                                    FilterChip(
+                                        selected = activeDay == d,
+                                        onClick = { selectedPlanDayTab = d },
+                                        label = { Text("Tag $d") }
+                                    )
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { onAddMealPlanToShoppingList(plan.id, activeDay) },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp)
+                            ) { Text("Tag → Einkauf") }
+                            OutlinedButton(
+                                onClick = { onAddMealPlanToShoppingList(plan.id, null) },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp)
+                            ) { Text("Plan → Einkauf") }
+                        }
+
+                        itemsForDay.forEach { item ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${item.mealSlot} · ${item.dishName}",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = "${item.cuisineTag} · ca. ${item.prepMinutes} Min.",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = accents.mutedText
+                                            )
+                                        }
+                                        Text(
+                                            text = "${item.kcal} kcal",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = accents.nutrition,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Text(
+                                        text = "E ${item.proteinG.roundToInt()}g · KH ${item.carbsG.roundToInt()}g · F ${item.fatG.roundToInt()}g",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = accents.training
+                                    )
+                                    if (item.ingredientsText.isNotBlank()) {
+                                        Text(
+                                            text = "Zutaten: " + item.ingredientsText.lines().joinToString(", "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = accents.mutedText
+                                        )
+                                    }
+                                    if (item.instructions.isNotBlank()) {
+                                        Text(item.instructions, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    if (item.loggedMealId != null) {
+                                        Text(
+                                            text = "✓ Heute bereits geloggt",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = accents.training
+                                        )
+                                    } else {
+                                        Button(
+                                            onClick = { onLogMealPlanItemToday(item.id) },
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) { Text("Heute loggen") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            NutritionSection.PANTRY_SHOPPING -> {
+                // Einkaufsliste
+                ProCard(accentBorder = accents.water) {
+                    SectionHeader(
+                        title = "Einkaufsliste ($openShopCount offen)",
+                        icon = FitStudyIcons.ShoppingCart,
+                        accentColor = accents.water,
+                        trailing = {
+                            if (uiState.shoppingItems.any { it.checked }) {
+                                TextButton(onClick = onClearCheckedShoppingItems) {
+                                    Text("Abgehakte leeren")
+                                }
+                            }
+                        }
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = manualShopName,
+                            onValueChange = { manualShopName = it },
+                            label = { Text("Artikel") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1.3f)
+                        )
+                        OutlinedTextField(
+                            value = manualShopAmount,
+                            onValueChange = { manualShopAmount = it },
+                            label = { Text("Menge") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.weight(0.7f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(
+                                CanonicalUnit.GRAM to "g",
+                                CanonicalUnit.MILLILITER to "ml",
+                                CanonicalUnit.PIECE to "Stk."
+                            ).forEach { (u, lbl) ->
+                                FilterChip(
+                                    selected = manualShopUnit == u,
+                                    onClick = { manualShopUnit = u },
+                                    label = { Text(lbl) }
+                                )
+                            }
+                        }
+                        Button(onClick = {
+                            val amt = parseDoubleDe(manualShopAmount)
+                            if (manualShopName.isNotBlank() && amt != null && amt > 0.0) {
+                                onAddManualShoppingItem(manualShopName, amt, manualShopUnit)
+                                manualShopName = ""
+                                manualShopAmount = "1"
+                            }
+                        }) {
+                            Text("+ Hinzu")
+                        }
+                    }
+
+                    if (uiState.shoppingItems.isEmpty()) {
+                        Text(
+                            text = "Deine Einkaufsliste ist leer. Zutaten aus deinem Essensplan oder Rezepten lassen sich per 1-Tap hinzufügen.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = accents.mutedText
+                        )
+                    } else {
+                        uiState.shoppingItems.forEach { item ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Checkbox(
+                                        checked = item.checked,
+                                        onCheckedChange = { onToggleShoppingItem(item.id) }
+                                    )
+                                    Column {
+                                        Text(
+                                            text = item.displayName,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            textDecoration = if (item.checked) TextDecoration.LineThrough else TextDecoration.None
+                                        )
+                                        Text(
+                                            text = "${formatOneDecimalDe(item.amount)} ${unitShortLabel(item.unit)}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = accents.mutedText
+                                        )
+                                    }
+                                }
+                                TextButton(onClick = { onDeleteShoppingItem(item.id) }) {
+                                    Text("×")
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Mein Vorrat
                 ProCard(accentBorder = accents.training) {
                     SectionHeader(
@@ -422,7 +1031,7 @@ fun NutritionScreen(
                     )
                     if (uiState.pantryItems.isEmpty()) {
                         Text(
-                            text = "Noch keine Zutaten im Vorrat. Füge z. B. Haferflocken, Magerquark oder Eier hinzu – die App zeigt dir sofort passende Studenten-Rezepte.",
+                            text = "Noch keine Zutaten im Vorrat.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = accents.mutedText
                         )
@@ -450,7 +1059,7 @@ fun NutritionScreen(
                     }
                 }
 
-                // Was kann ich kochen? (Rezept-Matcher)
+                // Was kann ich kochen?
                 ProCard {
                     SectionHeader(
                         title = "Was kann ich kochen? (${uiState.recipePantryMatches.size})",
@@ -530,117 +1139,9 @@ fun NutritionScreen(
                                             onClick = { onAddMissingToShoppingList(match) },
                                             shape = RoundedCornerShape(10.dp)
                                         ) {
-                                            Text("Fehlendes → Einkaufsliste")
+                                            Text("Fehlendes → Einkauf")
                                         }
                                     }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            NutritionSection.SHOPPING -> {
-                ProCard(accentBorder = accents.water) {
-                    SectionHeader(
-                        title = "Einkaufsliste ($openShopCount offen)",
-                        icon = FitStudyIcons.ShoppingCart,
-                        accentColor = accents.water,
-                        trailing = {
-                            if (uiState.shoppingItems.any { it.checked }) {
-                                TextButton(onClick = onClearCheckedShoppingItems) {
-                                    Text("Abgehakte leeren")
-                                }
-                            }
-                        }
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = manualShopName,
-                            onValueChange = { manualShopName = it },
-                            label = { Text("Artikel") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1.3f)
-                        )
-                        OutlinedTextField(
-                            value = manualShopAmount,
-                            onValueChange = { manualShopAmount = it },
-                            label = { Text("Menge") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            modifier = Modifier.weight(0.7f)
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(
-                                CanonicalUnit.GRAM to "g",
-                                CanonicalUnit.MILLILITER to "ml",
-                                CanonicalUnit.PIECE to "Stk."
-                            ).forEach { (u, lbl) ->
-                                FilterChip(
-                                    selected = manualShopUnit == u,
-                                    onClick = { manualShopUnit = u },
-                                    label = { Text(lbl) }
-                                )
-                            }
-                        }
-                        Button(onClick = {
-                            val amt = parseDoubleDe(manualShopAmount)
-                            if (manualShopName.isNotBlank() && amt != null && amt > 0.0) {
-                                onAddManualShoppingItem(manualShopName, amt, manualShopUnit)
-                                manualShopName = ""
-                                manualShopAmount = "1"
-                            }
-                        }) {
-                            Text("+ Hinzu")
-                        }
-                    }
-
-                    if (uiState.shoppingItems.isEmpty()) {
-                        Text(
-                            text = "Deine Einkaufsliste ist leer. Fehlende Rezeptzutaten kannst du per 1-Tap aus 'Vorrat & Rezepte' hinzufügen.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = accents.mutedText
-                        )
-                    } else {
-                        uiState.shoppingItems.forEach { item ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Checkbox(
-                                        checked = item.checked,
-                                        onCheckedChange = { onToggleShoppingItem(item.id) }
-                                    )
-                                    Column {
-                                        Text(
-                                            text = item.displayName,
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            textDecoration = if (item.checked) TextDecoration.LineThrough else TextDecoration.None
-                                        )
-                                        Text(
-                                            text = "${formatOneDecimalDe(item.amount)} ${unitShortLabel(item.unit)}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = accents.mutedText
-                                        )
-                                    }
-                                }
-                                TextButton(onClick = { onDeleteShoppingItem(item.id) }) {
-                                    Text("×")
                                 }
                             }
                         }
@@ -650,7 +1151,7 @@ fun NutritionScreen(
         }
 
         Text(
-            text = "Produktdaten bei Barcode-/Online-Suche: Open Food Facts (ODbL). Basis-Katalog & Rezepte sind 100 % offline nutzbar.",
+            text = "Produktdaten bei Barcode-/Online-Suche: Open Food Facts (ODbL). Weltküche-Basis & Offline-Essensplan funktionieren auch ohne Internet.",
             style = MaterialTheme.typography.labelMedium,
             color = accents.mutedText
         )

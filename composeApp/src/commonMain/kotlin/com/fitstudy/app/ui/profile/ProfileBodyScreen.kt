@@ -16,6 +16,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +26,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,6 +60,7 @@ import com.fitstudy.shared.domain.profile.GoalType
 import com.fitstudy.shared.domain.profile.Sex
 import com.fitstudy.shared.domain.profile.UserProfile
 import com.fitstudy.shared.domain.security.AppLockMode
+import com.fitstudy.shared.ports.AiProviderKind
 import kotlinx.datetime.LocalDate
 import kotlin.math.roundToInt
 
@@ -74,6 +77,10 @@ fun ProfileBodyScreen(
     onOpenGhostCamera: (PhotoPose, ByteArray?) -> Unit,
     onDeletePhoto: (ProgressPhotoEntity) -> Unit,
     onSetLockMode: (AppLockMode) -> Unit,
+    onSelectAiProvider: (AiProviderKind) -> Unit,
+    onSaveAiConfig: (AiProviderKind, String?, String) -> Unit,
+    onClearAiKey: (AiProviderKind) -> Unit,
+    onTestAiConnection: () -> Unit,
     onExportEncryptedBackup: (String) -> Unit,
     onRestoreEncryptedBackup: (String) -> Unit,
     onExportNutritionCsv: () -> Unit,
@@ -106,6 +113,8 @@ fun ProfileBodyScreen(
     var showExportDialog by remember { mutableStateOf(false) }
     var showRestoreDialog by remember { mutableStateOf(false) }
     var photoPendingDelete by remember { mutableStateOf<ProgressPhotoEntity?>(null) }
+    var aiKeyInput by remember { mutableStateOf("") }
+    var selectedAiModel by remember(uiState.aiProvider, uiState.aiModel) { mutableStateOf(uiState.aiModel) }
 
     Column(
         modifier = modifier
@@ -511,6 +520,111 @@ fun ProfileBodyScreen(
             }
         }
 
+        // KI-Einstellungen (Google Gemini & OpenAI / ChatGPT API)
+        ProCard(accentBorder = accents.training) {
+            SectionHeader(
+                title = "KI-Einstellungen (Gemini & ChatGPT)",
+                subtitle = if (uiState.hasApiKeyForActiveProvider) {
+                    "${uiState.aiProvider.name} verbunden · Key im Android Keystore verschlüsselt"
+                } else {
+                    "Optional für Foto-Essenserkennung, Essensplan, Bodyanalyse & KI-Coach"
+                },
+                icon = FitStudyIcons.Sparkle,
+                accentColor = accents.training
+            )
+            Text("KI-Anbieter", style = MaterialTheme.typography.labelLarge)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                AiProviderKind.entries.forEach { provider ->
+                    FilterChip(
+                        selected = uiState.aiProvider == provider,
+                        onClick = {
+                            aiKeyInput = ""
+                            onSelectAiProvider(provider)
+                        },
+                        label = {
+                            Text(if (provider == AiProviderKind.GEMINI) "Google Gemini (Empfohlen)" else "OpenAI / ChatGPT")
+                        }
+                    )
+                }
+            }
+            Text("Modell", style = MaterialTheme.typography.labelLarge)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                uiState.aiProvider.supportedModels.forEach { m ->
+                    FilterChip(
+                        selected = selectedAiModel == m,
+                        onClick = { selectedAiModel = m },
+                        label = { Text(m) }
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = aiKeyInput,
+                onValueChange = { aiKeyInput = it },
+                label = {
+                    Text(
+                        if (uiState.hasApiKeyForActiveProvider) {
+                            "Neuer ${uiState.aiProvider.name}-API-Key (leer lassen zum Behalten)"
+                        } else {
+                            "${uiState.aiProvider.name}-API-Key eingeben"
+                        }
+                    )
+                },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        onSaveAiConfig(uiState.aiProvider, aiKeyInput.ifBlank { null }, selectedAiModel)
+                        aiKeyInput = ""
+                    },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) { Text("Speichern") }
+                OutlinedButton(
+                    enabled = !uiState.isTestingAiConnection,
+                    onClick = onTestAiConnection,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    if (uiState.isTestingAiConnection) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text("Testen")
+                    }
+                }
+            }
+            if (uiState.hasApiKeyForActiveProvider) {
+                TextButton(onClick = { onClearAiKey(uiState.aiProvider) }) {
+                    Text("Gespeicherten API-Key löschen", color = MaterialTheme.colorScheme.error)
+                }
+            }
+            uiState.aiConnectionStatus?.let { status ->
+                Text(
+                    text = status,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = accents.training
+                )
+            }
+            Text(
+                text = "Hinweis: Gemini AI Studio bietet einen kostenlosen Free Tier zum Testen (aistudio.google.com). Gemini Pro / ChatGPT Plus Abos sind separat von API-Keys. Dein Key bleibt AES-256-verschlüsselt im lokalen Keystore und wird niemals in Backups oder Exporte geschrieben.",
+                style = MaterialTheme.typography.labelMedium,
+                color = accents.mutedText
+            )
+        }
+
         // Backup & Export
         ProCard {
             SectionHeader(title = "Verschlüsseltes Backup & Datenexport")
@@ -541,7 +655,7 @@ fun ProfileBodyScreen(
                 style = MaterialTheme.typography.bodyMedium
             )
             Text(
-                text = "Optionale Barcode-/Online-Suche nutzt Open Food Facts (ODbL). FitStudy v1.1.",
+                text = "Optionale Barcode-/Online-Suche nutzt Open Food Facts (ODbL). Optionale KI nutzt deinen eigenen Gemini- oder OpenAI-Key. FitStudy v2.0.",
                 style = MaterialTheme.typography.labelMedium,
                 color = accents.mutedText
             )

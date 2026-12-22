@@ -11,7 +11,6 @@ enum class AppTab {
     NUTRITION,
     TRAINING,
     ANALYTICS,
-    STUDY,
     PROFILE_BODY
 }
 

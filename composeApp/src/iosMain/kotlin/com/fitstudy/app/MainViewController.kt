@@ -2,6 +2,7 @@ package com.fitstudy.app
 
 import androidx.compose.ui.window.ComposeUIViewController
 import com.fitstudy.app.di.fitStudyAppModule
+import com.fitstudy.app.ios.IosAiConfigStoreStub
 import com.fitstudy.app.ios.IosAiVisionPortStub
 import com.fitstudy.app.ios.IosBackupCryptoPortStub
 import com.fitstudy.app.ios.IosBiometricPortStub
@@ -46,6 +47,7 @@ private fun ensureIosKoinStarted(): FitStudyRootStateHolder {
                 single<com.fitstudy.shared.ports.AiVisionPort> { IosAiVisionPortStub() }
                 single<com.fitstudy.shared.ports.TimerServicePort> { IosTimerServicePortStub() }
                 single<com.fitstudy.shared.ports.BackupCryptoPort> { IosBackupCryptoPortStub() }
+                single<com.fitstudy.shared.ports.AiConfigStore> { IosAiConfigStoreStub() }
                 single<WaterReminderStateStore> { InMemoryWaterReminderStateStore() }
             }
         )

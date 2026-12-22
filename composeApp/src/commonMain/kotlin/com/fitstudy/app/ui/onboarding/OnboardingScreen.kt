@@ -89,19 +89,19 @@ fun OnboardingScreen(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "FITSTUDY · v1.1",
+                        text = "FITSTUDY · v2.0",
                         style = MaterialTheme.typography.labelMedium,
                         color = accents.training,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Training, Ernährung & Studium in einer App",
+                        text = "Training, Weltküche & KI-Coach in einer App",
                         style = MaterialTheme.typography.headlineMedium,
                         color = Color.White,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
-                        text = "100 % offline, privat und kostenlos. Richte dein Profil ein (Nutzung ab 16 Jahren).",
+                        text = "Offline-First, privat und werbefrei – mit optionaler Gemini- & ChatGPT-KI. Richte dein Profil ein (ab 16 Jahren).",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color(0xFFD8E4EA)
                     )

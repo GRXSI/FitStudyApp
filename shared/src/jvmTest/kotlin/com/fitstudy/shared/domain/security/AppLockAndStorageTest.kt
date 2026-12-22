@@ -20,8 +20,27 @@ class AppLockAndStorageTest {
         assertFalse(
             AppLockController.requiresAuth(
                 mode = AppLockMode.BODY_ONLY,
-                targetTab = AppTab.STUDY,
+                targetTab = AppTab.TRAINING,
                 isSessionUnlocked = false
+            )
+        )
+        assertFalse(
+            AppLockController.requiresAuth(
+                mode = AppLockMode.BODY_ONLY,
+                targetTab = AppTab.ANALYTICS,
+                isSessionUnlocked = false
+            )
+        )
+        assertTrue(
+            AppLockController.requiresBodyAnalysisAuth(
+                mode = AppLockMode.BODY_ONLY,
+                isSessionUnlocked = false
+            )
+        )
+        assertFalse(
+            AppLockController.requiresBodyAnalysisAuth(
+                mode = AppLockMode.BODY_ONLY,
+                isSessionUnlocked = true
             )
         )
         assertTrue(

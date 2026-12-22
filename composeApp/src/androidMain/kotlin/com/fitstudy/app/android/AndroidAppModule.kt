@@ -6,6 +6,7 @@ import androidx.room.Room
 import com.fitstudy.app.ui.WaterReminderStateStore
 import com.fitstudy.shared.db.FitStudyDatabase
 import com.fitstudy.shared.db.buildFitStudyDatabase
+import com.fitstudy.shared.ports.AiConfigStore
 import com.fitstudy.shared.ports.AiVisionPort
 import com.fitstudy.shared.ports.BackupCryptoPort
 import com.fitstudy.shared.ports.BiometricPort
@@ -56,6 +57,9 @@ fun androidPlatformModule(
     }
     single<BackupCryptoPort> {
         AndroidAesZipBackupCrypto()
+    }
+    single<AiConfigStore> {
+        AndroidAiConfigStore(appContext)
     }
     single<WaterReminderStateStore> {
         val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

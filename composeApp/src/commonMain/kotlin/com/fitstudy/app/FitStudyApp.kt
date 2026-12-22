@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.fitstudy.app.ui.FitStudyRootStateHolder
+import com.fitstudy.app.ui.analytics.AnalyticsScreen
 import com.fitstudy.app.ui.components.FitStudyIcons
 import com.fitstudy.app.ui.components.LiveSessionMiniBar
 import com.fitstudy.app.ui.components.formatCountdownMmSs
@@ -31,7 +32,6 @@ import com.fitstudy.app.ui.lock.LockGateOverlay
 import com.fitstudy.app.ui.nutrition.NutritionScreen
 import com.fitstudy.app.ui.onboarding.OnboardingScreen
 import com.fitstudy.app.ui.profile.ProfileBodyScreen
-import com.fitstudy.app.ui.study.StudyScreen
 import com.fitstudy.app.ui.theme.FitStudyTheme
 import com.fitstudy.app.ui.theme.fitStudyAccents
 import com.fitstudy.app.ui.today.TodayScreen
@@ -40,7 +40,6 @@ import com.fitstudy.shared.domain.body.PhotoPose
 import com.fitstudy.shared.domain.dashboard.CoachQuickAction
 import com.fitstudy.shared.domain.security.AppLockMode
 import com.fitstudy.shared.domain.security.AppTab
-import com.fitstudy.shared.ports.TimerKind
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -51,6 +50,12 @@ fun FitStudyApp(
     onRequestScanLabel: () -> Unit = {},
     onOpenLiveScanner: () -> Unit = onRequestScanLabel,
     onOpenPoseCounter: () -> Unit = {},
+    onCaptureFoodPhoto: (String?) -> Unit = {},
+    onPickFoodPhoto: (String?) -> Unit = {},
+    onCaptureBodyPhoto: () -> Unit = {},
+    onPickBodyPhoto: () -> Unit = {},
+    onShareToChatGpt: (String) -> Unit = {},
+    onBodyAnalysisVisibilityChanged: (Boolean) -> Unit = {},
     onWaterReminderChanged: (Boolean) -> Unit = {},
     onTimerStarted: () -> Unit = {},
     onExportEncryptedBackup: (String) -> Unit = {},
@@ -157,19 +162,14 @@ fun FitStudyApp(
                                     isPaused = activeWorkout.isPaused,
                                     onClick = { stateHolder.selectTab(AppTab.TRAINING) }
                                 )
-                            } else if (activeTimer != null) {
-                                val isPomodoro = activeTimer.kind == TimerKind.STUDY_POMODORO_FOCUS ||
-                                    activeTimer.kind == TimerKind.STUDY_POMODORO_BREAK
-                                val targetTab = if (isPomodoro) AppTab.STUDY else AppTab.TRAINING
-                                if (uiState.selectedTab != targetTab) {
-                                    LiveSessionMiniBar(
-                                        title = "${activeTimer.label} · ${formatCountdownMmSs(uiState.activeTimerRemainingSeconds)}",
-                                        subtitle = if (activeTimer.pausedRemainingSeconds != null) "Pausiert" else "Läuft aktiv",
-                                        accentColor = if (isPomodoro) accents.study else accents.training,
-                                        isPaused = activeTimer.pausedRemainingSeconds != null,
-                                        onClick = { stateHolder.selectTab(targetTab) }
-                                    )
-                                }
+                            } else if (activeTimer != null && uiState.selectedTab != AppTab.TRAINING) {
+                                LiveSessionMiniBar(
+                                    title = "${activeTimer.label} · ${formatCountdownMmSs(uiState.activeTimerRemainingSeconds)}",
+                                    subtitle = if (activeTimer.pausedRemainingSeconds != null) "Pausiert" else "Läuft aktiv",
+                                    accentColor = accents.training,
+                                    isPaused = activeTimer.pausedRemainingSeconds != null,
+                                    onClick = { stateHolder.selectTab(AppTab.TRAINING) }
+                                )
                             }
 
                             NavigationBar(
@@ -195,10 +195,10 @@ fun FitStudyApp(
                                     label = { Text("Training") }
                                 )
                                 NavigationBarItem(
-                                    selected = uiState.selectedTab == AppTab.STUDY,
-                                    onClick = { stateHolder.selectTab(AppTab.STUDY) },
-                                    icon = { Icon(FitStudyIcons.Study, contentDescription = "Lernen") },
-                                    label = { Text("Lernen") }
+                                    selected = uiState.selectedTab == AppTab.ANALYTICS,
+                                    onClick = { stateHolder.selectTab(AppTab.ANALYTICS) },
+                                    icon = { Icon(FitStudyIcons.Analytics, contentDescription = "Analyse") },
+                                    label = { Text("Analyse") }
                                 )
                                 NavigationBarItem(
                                     selected = uiState.selectedTab == AppTab.PROFILE_BODY,
@@ -216,10 +216,17 @@ fun FitStudyApp(
                                 uiState = uiState,
                                 onAddWater = { ml -> scope.launch { stateHolder.addQuickWater(ml) } },
                                 onSelectPeriod = { period -> scope.launch { stateHolder.setOverviewPeriod(period) } },
-                                onNavigateToStudy = { stateHolder.selectTab(AppTab.STUDY) },
+                                onNavigateToAnalytics = { stateHolder.selectTab(AppTab.ANALYTICS) },
+                                onNavigateToTraining = { stateHolder.selectTab(AppTab.TRAINING) },
+                                onStartProgramDay = { day ->
+                                    onTimerStarted()
+                                    scope.launch {
+                                        stateHolder.selectTab(AppTab.TRAINING)
+                                        stateHolder.startProgramDayAsLiveSession(day)
+                                    }
+                                },
                                 onCoachAction = { action ->
-                                    if (action == CoachQuickAction.START_POMODORO ||
-                                        action == CoachQuickAction.START_WORKOUT ||
+                                    if (action == CoachQuickAction.START_WORKOUT ||
                                         action == CoachQuickAction.START_LIGHT_WORKOUT
                                     ) {
                                         onTimerStarted()
@@ -254,6 +261,24 @@ fun FitStudyApp(
                                     scope.launch { stateHolder.lookupBarcode(code) }
                                 },
                                 onOpenLiveScanner = onOpenLiveScanner,
+                                onCaptureFoodPhoto = onCaptureFoodPhoto,
+                                onPickFoodPhoto = onPickFoodPhoto,
+                                onAnalyzeFoodText = { desc ->
+                                    scope.launch { stateHolder.analyzeFoodText(desc) }
+                                },
+                                onLogAiMealAnalysis = { result, mult, slot ->
+                                    scope.launch { stateHolder.logAiMealAnalysis(result, mult, slot) }
+                                },
+                                onGenerateMealPlan = { req ->
+                                    scope.launch { stateHolder.generateMealPlan(req) }
+                                },
+                                onLogMealPlanItemToday = { id ->
+                                    scope.launch { stateHolder.logMealPlanItemToday(id) }
+                                },
+                                onAddMealPlanToShoppingList = { planId, dayIdx ->
+                                    scope.launch { stateHolder.addMealPlanToShoppingList(planId, dayIdx) }
+                                },
+                                onNavigateToAiSettings = { stateHolder.selectTab(AppTab.PROFILE_BODY) },
                                 onSaveRecipe = { name, servings, ingredients ->
                                     scope.launch { stateHolder.saveRecipe(name, servings, ingredients) }
                                 },
@@ -305,6 +330,14 @@ fun FitStudyApp(
                                 },
                                 onDiscardLiveWorkout = { scope.launch { stateHolder.discardLiveWorkout() } },
                                 onOpenPoseCounter = onOpenPoseCounter,
+                                onSelectProgram = { id -> scope.launch { stateHolder.selectWorkoutProgram(id) } },
+                                onActivateProgram = { id -> scope.launch { stateHolder.activateWorkoutProgram(id) } },
+                                onStartProgramDay = { day ->
+                                    onTimerStarted()
+                                    scope.launch { stateHolder.startProgramDayAsLiveSession(day) }
+                                },
+                                onFindSwapCandidates = { exId -> stateHolder.findSwapCandidates(exId) },
+                                onSwapLiveQueueExercise = { idx, ex -> stateHolder.swapLiveQueueExercise(idx, ex) },
                                 onSearchExercises = { q -> scope.launch { stateHolder.searchExercises(q) } },
                                 onToggleFavorite = { id -> scope.launch { stateHolder.toggleExerciseFavorite(id) } },
                                 onAddDraftSet = { exercise, weight, reps, isWarmup ->
@@ -329,36 +362,19 @@ fun FitStudyApp(
                                 }
                             )
 
-                            AppTab.STUDY -> StudyScreen(
+                            AppTab.ANALYTICS -> AnalyticsScreen(
                                 uiState = uiState,
-                                onSelectPomodoroPreset = stateHolder::selectPomodoroPreset,
-                                onStartPomodoro = {
-                                    onTimerStarted()
-                                    scope.launch { stateHolder.startPomodoroFocus() }
-                                },
-                                onPauseTimer = { scope.launch { stateHolder.pauseActiveTimer() } },
-                                onResumeTimer = {
-                                    onTimerStarted()
-                                    scope.launch { stateHolder.resumeActiveTimer() }
-                                },
-                                onAdvancePomodoroPhase = {
-                                    onTimerStarted()
-                                    scope.launch { stateHolder.advancePomodoroPhase() }
-                                },
-                                onCancelTimer = { scope.launch { stateHolder.cancelActiveTimer() } },
-                                onOpenFolder = { id -> scope.launch { stateHolder.openFolder(id) } },
-                                onNavigateFolderUp = { scope.launch { stateHolder.navigateFolderUp() } },
-                                onCreateFolder = { name -> scope.launch { stateHolder.createFolder(name) } },
-                                onSaveNote = { title, md, tags, existingId ->
-                                    scope.launch { stateHolder.saveNote(title, md, tags, existingId) }
-                                },
-                                onSearchStudyFts = { q -> scope.launch { stateHolder.searchStudyFts(q) } },
-                                onCreateExam = { title, date, hours ->
-                                    scope.launch { stateHolder.createExam(title, date, hours) }
-                                },
-                                onLogStudySession = { mins, isReading, note ->
-                                    scope.launch { stateHolder.logStudySession(mins, isReading, note) }
-                                }
+                                onAcceptAdaptiveTarget = { scope.launch { stateHolder.acceptAdaptiveTdeeTarget() } },
+                                onResetAdaptiveTarget = { scope.launch { stateHolder.resetAdaptiveTdeeTarget() } },
+                                onUnlockBodyAnalysis = { scope.launch { stateHolder.unlockBodyAnalysisWithBiometrics() } },
+                                onCaptureBodyPhoto = onCaptureBodyPhoto,
+                                onPickBodyPhoto = onPickBodyPhoto,
+                                onDeleteBodyAnalysis = { id -> scope.launch { stateHolder.deleteBodyAnalysis(id) } },
+                                onSendCoachMessage = { text -> scope.launch { stateHolder.sendCoachChatMessage(text) } },
+                                onClearCoachChat = { scope.launch { stateHolder.clearCoachChat() } },
+                                onShareToChatGpt = { onShareToChatGpt(stateHolder.buildChatGptShareText()) },
+                                onNavigateToAiSettings = { stateHolder.selectTab(AppTab.PROFILE_BODY) },
+                                onBodyAnalysisVisibilityChanged = onBodyAnalysisVisibilityChanged
                             )
 
                             AppTab.PROFILE_BODY -> ProfileBodyScreen(
@@ -393,6 +409,10 @@ fun FitStudyApp(
                                 onOpenGhostCamera = onOpenGhostCamera,
                                 onDeletePhoto = { entry -> scope.launch { stateHolder.deleteProgressPhoto(entry) } },
                                 onSetLockMode = { mode -> scope.launch { stateHolder.setLockMode(mode) } },
+                                onSelectAiProvider = stateHolder::selectAiProvider,
+                                onSaveAiConfig = stateHolder::saveAiConfig,
+                                onClearAiKey = stateHolder::clearAiKey,
+                                onTestAiConnection = { scope.launch { stateHolder.testAiConnection() } },
                                 onExportEncryptedBackup = onExportEncryptedBackup,
                                 onRestoreEncryptedBackup = onRestoreEncryptedBackup,
                                 onExportNutritionCsv = onExportNutritionCsv,

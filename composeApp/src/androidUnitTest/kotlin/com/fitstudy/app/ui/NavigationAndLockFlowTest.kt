@@ -5,6 +5,7 @@ import com.fitstudy.shared.core.AppClock
 import com.fitstudy.shared.core.CanonicalUnit
 import com.fitstudy.shared.db.FitStudyDatabase
 import com.fitstudy.shared.db.buildFitStudyDatabase
+import com.fitstudy.shared.domain.analytics.AdaptiveTdeeEvaluation
 import com.fitstudy.shared.domain.body.BodyAndSleepRepository
 import com.fitstudy.shared.domain.body.PhotoPose
 import com.fitstudy.shared.domain.dashboard.CoachPriority
@@ -19,14 +20,28 @@ import com.fitstudy.shared.domain.security.AppLockMode
 import com.fitstudy.shared.domain.security.AppTab
 import com.fitstudy.shared.domain.training.PoseExercise
 import com.fitstudy.shared.domain.training.WorkoutType
+import com.fitstudy.shared.ports.AiBodyAnalysisResult
+import com.fitstudy.shared.ports.AiCoachContext
+import com.fitstudy.shared.ports.AiCoachTurn
+import com.fitstudy.shared.ports.AiErrorKind
+import com.fitstudy.shared.ports.AiMealAnalysisResult
+import com.fitstudy.shared.ports.AiMealComponent
+import com.fitstudy.shared.ports.AiProviderKind
+import com.fitstudy.shared.ports.AiResult
 import com.fitstudy.shared.ports.AiVisionPort
 import com.fitstudy.shared.ports.BackupCryptoPort
 import com.fitstudy.shared.ports.BiometricPort
 import com.fitstudy.shared.ports.FileStoragePort
+import com.fitstudy.shared.ports.FitnessAiPort
+import com.fitstudy.shared.ports.GeneratedMealPlan
+import com.fitstudy.shared.ports.InMemoryAiConfigStore
+import com.fitstudy.shared.ports.MealPlanRequest
 import com.fitstudy.shared.ports.PrivateFileCategory
 import com.fitstudy.shared.ports.RecognizedFoodCandidate
 import com.fitstudy.shared.ports.TimerKind
 import com.fitstudy.shared.ports.TimerServicePort
+import kotlinx.datetime.DatePeriod
+import kotlinx.datetime.minus
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.LocalDate
 import org.junit.runner.RunWith
@@ -161,13 +176,13 @@ class NavigationAndLockFlowTest {
             assertNull(stateHolder.state.value.onboardingError)
 
             stateHolder.setLockMode(AppLockMode.BODY_ONLY)
-            stateHolder.selectTab(AppTab.STUDY)
+            stateHolder.selectTab(AppTab.ANALYTICS)
             assertFalse(stateHolder.state.value.showLockGate)
-            assertEquals(AppTab.STUDY, stateHolder.state.value.selectedTab)
+            assertEquals(AppTab.ANALYTICS, stateHolder.state.value.selectedTab)
 
             stateHolder.selectTab(AppTab.PROFILE_BODY)
             assertTrue(stateHolder.state.value.showLockGate)
-            assertEquals(AppTab.STUDY, stateHolder.state.value.selectedTab)
+            assertEquals(AppTab.ANALYTICS, stateHolder.state.value.selectedTab)
 
             val unlocked = stateHolder.attemptBiometricUnlock()
             assertTrue(unlocked)
@@ -254,30 +269,57 @@ class NavigationAndLockFlowTest {
     }
 
     @Test
-    fun appState_advancePomodoroPhaseHandlesActiveWorkoutTimerGracefully() = runTest {
+    fun appState_v2_bodyOnlyLockGatesBodyAnalysisUntilBiometricUnlock() = runTest {
         val db = createInMemoryDb()
         try {
+            val fakeAi = object : FitnessAiPort {
+                override suspend fun testConnection(): AiResult<String> = AiResult.Success("OK")
+                override suspend fun analyzeFoodPhoto(jpegBytes: ByteArray, hintText: String?, userGoalDe: String) =
+                    AiResult.Error(AiErrorKind.MISSING_KEY, "no key")
+                override suspend fun analyzeFoodText(description: String, userGoalDe: String) =
+                    AiResult.Error(AiErrorKind.MISSING_KEY, "no key")
+                override suspend fun generateMealPlan(request: MealPlanRequest) =
+                    AiResult.Error(AiErrorKind.MISSING_KEY, "no key")
+                override suspend fun analyzeBodyPhoto(jpegBytes: ByteArray, userGoalDe: String, sexDe: String) =
+                    AiResult.Success(
+                        AiBodyAnalysisResult(
+                            postureNotesDe = "Aufrechte Schulterhaltung.",
+                            muscleBalanceNotesDe = "Ausgewogene Oberkörper-Symmetrie.",
+                            focusRecommendationsDe = listOf("Oberen Rücken weiter stärken")
+                        )
+                    )
+                override suspend fun sendCoachMessage(userMessage: String, context: AiCoachContext, history: List<AiCoachTurn>) =
+                    AiResult.Success("Bleib dran!")
+            }
+            val biometric = FakeBiometricPort(available = true, nextResult = true)
             val stateHolder = FitStudyRootStateHolder(
                 db = db,
                 clock = FakeClock(),
-                biometricPort = FakeBiometricPort(available = true),
+                biometricPort = biometric,
                 fileStoragePort = InMemoryFileStorage(),
                 aiVisionPort = NoOpVisionPort,
                 timerServicePort = NoOpTimerServicePort,
-                backupCryptoPort = PassThroughCryptoPort
+                backupCryptoPort = PassThroughCryptoPort,
+                fitnessAiPort = fakeAi
             )
-
             stateHolder.initialize()
             assertTrue(stateHolder.submitOnboarding(sampleUserProfile(LocalDate(2004, 5, 10))).accepted)
 
-            stateHolder.startTimer(TimerKind.WORKOUT_REST, "Satzpause", 90)
-            // Must not throw IllegalArgumentException from PomodoroEngine.nextPhase
-            stateHolder.advancePomodoroPhase()
-            assertEquals(TimerKind.WORKOUT_REST, stateHolder.state.value.activeTimer?.kind)
-            assertEquals(
-                "Ein Trainings-Timer ist aktiv. Bitte beende ihn zuerst, um eine Pomodoro-Phase zu starten.",
-                stateHolder.state.value.statusMessage
-            )
+            stateHolder.setLockMode(AppLockMode.BODY_ONLY)
+            stateHolder.selectTab(AppTab.ANALYTICS)
+            assertFalse(stateHolder.state.value.showLockGate)
+
+            // Attempt body photo analysis while locked -> must be blocked without invoking AI
+            stateHolder.analyzeBodyPhoto(byteArrayOf(1, 2, 3))
+            assertTrue(stateHolder.state.value.bodyAnalyses.isEmpty())
+            assertNotNull(stateHolder.state.value.errorMessage)
+
+            // Unlock body analysis via biometric prompt -> now analysis succeeds and persists text-only
+            assertTrue(stateHolder.unlockBodyAnalysisWithBiometrics())
+            assertEquals(1, biometric.promptCalls)
+            stateHolder.analyzeBodyPhoto(byteArrayOf(1, 2, 3))
+            assertEquals(1, stateHolder.state.value.bodyAnalyses.size)
+            assertTrue(stateHolder.state.value.bodyAnalyses.first().postureNotes.contains("Schulterhaltung"))
         } finally {
             db.close()
         }
@@ -702,7 +744,7 @@ class NavigationAndLockFlowTest {
     }
 
     @Test
-    fun appState_v11_smartCoachExecutesQuickActionsAndProfileEditEnforces16Plus() = runTest {
+    fun appState_v2_smartCoachExecutesFitnessActionsAndProfileEditEnforces16Plus() = runTest {
         val db = createInMemoryDb()
         try {
             val today = LocalDate(2026, 12, 21)
@@ -720,16 +762,17 @@ class NavigationAndLockFlowTest {
             assertTrue(stateHolder.submitOnboarding(initialProfile).accepted)
             val initialKcalTarget = assertNotNull(stateHolder.state.value.dashboardSummary?.targets?.kcal)
 
-            // Upcoming exam in 3 days triggers EXAM_FOCUS coach advice
-            stateHolder.createExam("Algorithmen", LocalDate(2026, 12, 24), 20.0)
+            // High soreness/stress triggers RECOVERY coach advice
+            stateHolder.saveRecoveryCheck(soreness = 5, stress = 4, energy = 2, notes = "Beine schwer")
+            stateHolder.refreshDashboard()
             val advice = assertNotNull(stateHolder.state.value.dashboardSummary?.coachAdvice)
-            assertEquals(CoachPriority.EXAM_FOCUS, advice.priority)
-            assertEquals(CoachQuickAction.START_POMODORO, advice.quickAction)
+            assertEquals(CoachPriority.RECOVERY, advice.priority)
+            assertEquals(CoachQuickAction.START_LIGHT_WORKOUT, advice.quickAction)
 
-            // 1-tap Coach action switches to STUDY and starts Pomodoro timer
+            // 1-tap Coach action switches to TRAINING and starts Mobility live session
             stateHolder.executeCoachAction(advice.quickAction)
-            assertEquals(AppTab.STUDY, stateHolder.state.value.selectedTab)
-            assertEquals(TimerKind.STUDY_POMODORO_FOCUS, stateHolder.state.value.activeTimer?.kind)
+            assertEquals(AppTab.TRAINING, stateHolder.state.value.selectedTab)
+            assertEquals(WorkoutType.MOBILITY, stateHolder.state.value.activeWorkout?.workoutType)
 
             // Profile edit rejects underage (<16) and preserves existing profile
             val underageEdit = stateHolder.updateProfile(initialProfile.copy(birthDate = LocalDate(2014, 1, 1)))
@@ -744,6 +787,226 @@ class NavigationAndLockFlowTest {
                 updatedKcalTarget > initialKcalTarget,
                 "Expected updated kcal target ($updatedKcalTarget) > initial ($initialKcalTarget)"
             )
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun appState_v2_worldCuisineSearchAndAiFoodAnalysisWithPortionScalingAnd429() = runTest {
+        val db = createInMemoryDb()
+        try {
+            var shouldReturn429 = false
+            val fakeAi = object : FitnessAiPort {
+                override suspend fun testConnection(): AiResult<String> = AiResult.Success("Verbunden")
+                override suspend fun analyzeFoodPhoto(jpegBytes: ByteArray, hintText: String?, userGoalDe: String) =
+                    if (shouldReturn429) {
+                        AiResult.Error(AiErrorKind.RATE_LIMITED_429, "Rate-Limit (429) erreicht – bitte kurz warten.")
+                    } else {
+                        AiResult.Success(
+                            AiMealAnalysisResult(
+                                dishName = "Syrische Makloubeh mit Hähnchen",
+                                cuisineTag = "Syrisch & Levantinisch",
+                                components = listOf(
+                                    AiMealComponent("Reis & Aubergine", 220.0, 320, 8.0, 52.0, 8.0),
+                                    AiMealComponent("Hähnchenbrust", 150.0, 240, 42.0, 0.0, 6.0)
+                                ),
+                                totalKcal = 560,
+                                proteinG = 50.0,
+                                carbsG = 52.0,
+                                fatG = 14.0,
+                                fiberG = 6.0,
+                                qualityScore = 88,
+                                verdictDe = "Sehr proteinreich und ausgewogen.",
+                                tipsDe = listOf("Mit Joghurt-Salat ergänzen.")
+                            )
+                        )
+                    }
+                override suspend fun analyzeFoodText(description: String, userGoalDe: String) =
+                    analyzeFoodPhoto(byteArrayOf(), description, userGoalDe)
+                override suspend fun generateMealPlan(request: MealPlanRequest) =
+                    AiResult.Error(AiErrorKind.MISSING_KEY, "Offline-Test")
+                override suspend fun analyzeBodyPhoto(jpegBytes: ByteArray, userGoalDe: String, sexDe: String) =
+                    AiResult.Error(AiErrorKind.MISSING_KEY, "unused")
+                override suspend fun sendCoachMessage(userMessage: String, context: AiCoachContext, history: List<AiCoachTurn>) =
+                    AiResult.Success("Probiere Shish Taouk mit Fattoush!")
+            }
+
+            val stateHolder = FitStudyRootStateHolder(
+                db = db,
+                clock = FakeClock(),
+                biometricPort = FakeBiometricPort(available = true),
+                fileStoragePort = InMemoryFileStorage(),
+                aiVisionPort = NoOpVisionPort,
+                timerServicePort = NoOpTimerServicePort,
+                backupCryptoPort = PassThroughCryptoPort,
+                fitnessAiPort = fakeAi
+            )
+            stateHolder.initialize()
+            assertTrue(stateHolder.submitOnboarding(sampleUserProfile(LocalDate(2004, 5, 10))).accepted)
+
+            // 1. Offline World-Cuisine FTS5 matches German AND Arabic script
+            stateHolder.searchFoods("Makloubeh")
+            assertTrue(stateHolder.state.value.foodSearchResults.any { it.name.contains("Makloubeh", ignoreCase = true) })
+            stateHolder.searchFoods("مقلوبة")
+            assertTrue(stateHolder.state.value.foodSearchResults.any { it.name.contains("Makloubeh", ignoreCase = true) })
+            stateHolder.searchFoods("Käsespätzle")
+            assertTrue(stateHolder.state.value.foodSearchResults.any { it.name.contains("Käsespätzle", ignoreCase = true) })
+
+            // 2. AI Food Photo Analysis + 1.5x portion scaling + 1-tap logging
+            stateHolder.analyzeFoodPhoto(byteArrayOf(0xFF.toByte(), 0xD8.toByte()), "Makloubeh")
+            val analyzed = assertNotNull(stateHolder.state.value.lastAiMealAnalysis)
+            assertEquals(560, analyzed.totalKcal)
+            assertEquals(88, analyzed.qualityScore)
+
+            stateHolder.logAiMealAnalysis(analyzed, portionMultiplier = 1.5, mealSlot = "MITTAG")
+            assertEquals(840, stateHolder.state.value.dailyMacros.kcal)
+            assertEquals(75.0, stateHolder.state.value.dailyMacros.proteinGrams, 0.1)
+            assertEquals(1, stateHolder.state.value.aiMealHistory.size)
+
+            // 3. HTTP 429 error surfaces cleanly without crashing
+            shouldReturn429 = true
+            stateHolder.analyzeFoodText("1 Teller Kibbeh")
+            assertTrue(stateHolder.state.value.errorMessage.orEmpty().contains("429"))
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun appState_v2_mealPlanOfflineFallbackVerifiedProgramSwapAdaptiveTdeeAndExportPrivacy() = runTest {
+        val db = createInMemoryDb()
+        try {
+            val today = LocalDate(2026, 12, 21)
+            val secretApiKey = "AIzaSy-SUPER-SECRET-TEST-KEY-999"
+            val aiConfigStore = InMemoryAiConfigStore(
+                initialProvider = AiProviderKind.GEMINI,
+                initialKeys = mapOf(AiProviderKind.GEMINI to secretApiKey)
+            )
+            val fakeAi = object : FitnessAiPort {
+                override suspend fun testConnection(): AiResult<String> = AiResult.Success("OK")
+                override suspend fun analyzeFoodPhoto(jpegBytes: ByteArray, hintText: String?, userGoalDe: String) =
+                    AiResult.Error(AiErrorKind.NETWORK, "Offline")
+                override suspend fun analyzeFoodText(description: String, userGoalDe: String) =
+                    AiResult.Error(AiErrorKind.NETWORK, "Offline")
+                override suspend fun generateMealPlan(request: MealPlanRequest): AiResult<GeneratedMealPlan> =
+                    AiResult.Error(AiErrorKind.NETWORK, "Offline – Fallback genutzt")
+                override suspend fun analyzeBodyPhoto(jpegBytes: ByteArray, userGoalDe: String, sexDe: String) =
+                    AiResult.Success(AiBodyAnalysisResult("Stabile Haltung", "Gute Balance", listOf("Mehr Rudern")))
+                override suspend fun sendCoachMessage(userMessage: String, context: AiCoachContext, history: List<AiCoachTurn>) =
+                    AiResult.Success("Sensible Coach-Antwort: Iss genug Eiweiß.")
+            }
+            val stateHolder = FitStudyRootStateHolder(
+                db = db,
+                clock = FakeClock(currentDate = today),
+                biometricPort = FakeBiometricPort(available = true),
+                fileStoragePort = InMemoryFileStorage(),
+                aiVisionPort = NoOpVisionPort,
+                timerServicePort = NoOpTimerServicePort,
+                backupCryptoPort = PassThroughCryptoPort,
+                aiConfigStore = aiConfigStore,
+                fitnessAiPort = fakeAi
+            )
+            stateHolder.initialize()
+            val profile = sampleUserProfile(LocalDate(2004, 5, 10)).copy(weightKg = 78.0, goal = GoalType.MAINTAIN)
+            assertTrue(stateHolder.submitOnboarding(profile).accepted)
+
+            // 1. Meal Plan offline fallback + 1-tap log + 1-tap shopping list
+            stateHolder.generateMealPlan(
+                MealPlanRequest(
+                    targetKcal = 2400,
+                    targetProteinG = 160,
+                    targetCarbsG = 260,
+                    targetFatG = 75,
+                    daysCount = 3,
+                    mealsPerDay = 3,
+                    cuisines = listOf("Syrisch & Levantinisch", "Deutsch & DACH"),
+                    diets = listOf("Halal")
+                )
+            )
+            val plan = assertNotNull(stateHolder.state.value.latestMealPlan)
+            assertEquals(9, plan.items.size)
+            assertFalse(plan.plan.generatedByAi)
+
+            val firstItem = plan.items.first()
+            stateHolder.logMealPlanItemToday(firstItem.id)
+            assertTrue(stateHolder.state.value.dailyMacros.kcal >= firstItem.kcal)
+            stateHolder.addMealPlanToShoppingList(plan.plan.id, dayIndex = 1)
+            assertTrue(stateHolder.state.value.shoppingItems.isNotEmpty())
+
+            // 2. Verified Workout Program activate + start day + ephemeral swap preserves DB template + auto-advance
+            stateHolder.refreshTraining()
+            assertTrue(stateHolder.state.value.workoutPrograms.size >= 6)
+            val firstProgram = stateHolder.state.value.workoutPrograms.first()
+            stateHolder.activateWorkoutProgram(firstProgram.id)
+            val activeDetail = assertNotNull(stateHolder.state.value.activeProgramDetail)
+            val day0 = activeDetail.days.first()
+            val originalCanonical0 = day0.exercises.first().spec.exerciseCanonicalId
+
+            stateHolder.startProgramDayAsLiveSession(day0)
+            val firstQueueEx = assertNotNull(stateHolder.state.value.liveSessionQueue.first().exercise)
+            val swapOptions = stateHolder.findSwapCandidates(firstQueueEx.id)
+            assertTrue(swapOptions.isNotEmpty(), "Expected swap candidates for ${firstQueueEx.name}")
+            stateHolder.swapLiveQueueExercise(0, swapOptions.first())
+            assertEquals(swapOptions.first().id, stateHolder.state.value.liveSessionQueue.first().exercise?.id)
+
+            // Template in DB must remain untouched
+            val templateAfterSwap = db.workoutProgramDao().exercisesForProgram(firstProgram.id)
+                .filter { it.dayIndex == day0.dayIndex }
+                .minBy { it.exerciseOrder }
+            assertEquals(originalCanonical0, templateAfterSwap.exerciseCanonicalId)
+
+            stateHolder.finishLiveWorkout()
+            assertEquals(1 % activeDetail.days.size, stateHolder.state.value.profile?.activeProgramNextDayIndex)
+
+            // 3. Adaptive TDEE + accept + auto-reset on profile edit
+            val repo = BodyAndSleepRepository(db)
+            val weights = listOf(14 to 78.0, 10 to 78.2, 5 to 78.5, 0 to 78.8)
+            for ((daysAgo, w) in weights) {
+                repo.logMeasurement(today.minus(DatePeriod(days = daysAgo)), weightKg = w)
+            }
+            for (daysAgo in 10 downTo 1) {
+                val d = today.minus(DatePeriod(days = daysAgo))
+                db.mealLogDao().insert(
+                    com.fitstudy.shared.db.MealLogEntity(
+                        dateIso = d.toString(),
+                        mealSlot = "MITTAG",
+                        displayName = "Tages-Test",
+                        amount = 1.0,
+                        unit = CanonicalUnit.PIECE.name,
+                        gramsResolved = 500.0,
+                        kcal = 2800,
+                        proteinG = 160.0,
+                        carbsG = 300.0,
+                        fatG = 90.0,
+                        loggedAtEpochMillis = 1_797_844_000_000L
+                    )
+                )
+            }
+            stateHolder.refreshAnalytics()
+            val checkIn = assertNotNull(stateHolder.state.value.weeklyCheckIn)
+            assertTrue(checkIn.adaptiveTdee is AdaptiveTdeeEvaluation.Ready)
+            stateHolder.acceptAdaptiveTdeeTarget()
+            assertNotNull(stateHolder.state.value.profile?.adaptiveKcalOverride)
+            assertTrue(stateHolder.state.value.dashboardSummary?.isAdaptiveTargetActive == true)
+
+            // Changing goal in profile editor resets adaptiveKcalOverride
+            val edited = stateHolder.updateProfile(stateHolder.state.value.profile!!.copy(goal = GoalType.GAIN))
+            assertTrue(edited.accepted)
+            assertNull(stateHolder.state.value.profile?.adaptiveKcalOverride)
+
+            // 4. Coach Chat, ChatGPT share prompt, Body Analysis & Export Privacy (no API key, no body/coach tables)
+            stateHolder.analyzeBodyPhoto(byteArrayOf(1, 2, 3))
+            stateHolder.sendCoachChatMessage("Was soll ich heute essen?")
+            assertEquals(2, stateHolder.state.value.coachMessages.size)
+            val chatGptPrompt = stateHolder.buildChatGptShareText()
+            assertTrue(chatGptPrompt.contains("Kalorien heute"))
+            assertFalse(chatGptPrompt.contains(secretApiKey))
+
+            val exportedJson = stateHolder.exportAllJson()
+            assertFalse(exportedJson.contains(secretApiKey), "API key must NEVER appear in JSON export")
+            assertFalse(exportedJson.contains("Stabile Haltung"), "Body analysis must NEVER appear in JSON export")
+            assertFalse(exportedJson.contains("Sensible Coach-Antwort"), "Coach chat must NEVER appear in JSON export")
         } finally {
             db.close()
         }

@@ -21,10 +21,19 @@ object CsvJsonExporter {
         val profile: UserProfileDto?,
         val nutrition: NutritionExportSection,
         val workouts: WorkoutsExportSection,
+        val analytics: AnalyticsExportSection,
         val body: BodyExportSection,
         val sleep: SleepExportSection,
         val study: StudyExportSection,
         val activeTimers: List<ActiveTimerDto>
+    )
+
+    @Serializable
+    private data class AnalyticsExportSection(
+        val mealPlans: List<MealPlanDto>,
+        val mealPlanItems: List<MealPlanItemDto>,
+        val aiMealAnalyses: List<AiMealAnalysisDto>,
+        val weeklyCheckIns: List<WeeklyCheckInDto>
     )
 
     @Serializable
@@ -141,6 +150,12 @@ object CsvJsonExporter {
                 sessions = snapshot.workoutSessions,
                 sets = snapshot.workoutSets,
                 recoveryChecks = snapshot.recoveryChecks
+            ),
+            analytics = AnalyticsExportSection(
+                mealPlans = snapshot.mealPlans,
+                mealPlanItems = snapshot.mealPlanItems,
+                aiMealAnalyses = snapshot.aiMealAnalyses,
+                weeklyCheckIns = snapshot.weeklyCheckIns
             ),
             body = BodyExportSection(
                 measurements = snapshot.bodyMeasurements,

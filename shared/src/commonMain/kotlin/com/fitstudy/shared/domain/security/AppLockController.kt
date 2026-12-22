@@ -10,6 +10,7 @@ enum class AppTab {
     TODAY,
     NUTRITION,
     TRAINING,
+    ANALYTICS,
     STUDY,
     PROFILE_BODY
 }
@@ -30,6 +31,14 @@ object AppLockController {
             AppLockMode.BODY_ONLY -> targetTab == AppTab.PROFILE_BODY
             AppLockMode.FULL_APP -> true
         }
+    }
+
+    fun requiresBodyAnalysisAuth(
+        mode: AppLockMode,
+        isSessionUnlocked: Boolean
+    ): Boolean {
+        if (isSessionUnlocked) return false
+        return mode == AppLockMode.BODY_ONLY || mode == AppLockMode.FULL_APP
     }
 
     fun sanitizeFileName(rawName: String): String {

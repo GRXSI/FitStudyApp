@@ -3,6 +3,9 @@ package com.fitstudy.shared.domain.backup
 import com.fitstudy.shared.core.AppClock
 import com.fitstudy.shared.db.ActiveTimerEntity
 import com.fitstudy.shared.db.ActiveWorkoutSessionEntity
+import com.fitstudy.shared.db.AiBodyAnalysisEntity
+import com.fitstudy.shared.db.AiCoachMessageEntity
+import com.fitstudy.shared.db.AiMealAnalysisEntity
 import com.fitstudy.shared.db.BodyMeasurementEntity
 import com.fitstudy.shared.db.DatabaseSnapshot
 import com.fitstudy.shared.db.ExamCountdownEntity
@@ -10,6 +13,8 @@ import com.fitstudy.shared.db.ExerciseEntity
 import com.fitstudy.shared.db.FitStudyDatabase
 import com.fitstudy.shared.db.FoodItemEntity
 import com.fitstudy.shared.db.MealLogEntity
+import com.fitstudy.shared.db.MealPlanEntity
+import com.fitstudy.shared.db.MealPlanItemEntity
 import com.fitstudy.shared.db.PantryItemEntity
 import com.fitstudy.shared.db.ProgressPhotoEntity
 import com.fitstudy.shared.db.RecipeEntity
@@ -24,6 +29,9 @@ import com.fitstudy.shared.db.StudySessionEntity
 import com.fitstudy.shared.db.StudyTagEntity
 import com.fitstudy.shared.db.UserProfileEntity
 import com.fitstudy.shared.db.WaterLogEntity
+import com.fitstudy.shared.db.WeeklyCheckInEntity
+import com.fitstudy.shared.db.WorkoutProgramEntity
+import com.fitstudy.shared.db.WorkoutProgramExerciseEntity
 import com.fitstudy.shared.db.WorkoutSessionEntity
 import com.fitstudy.shared.db.WorkoutSetEntity
 import com.fitstudy.shared.db.sortStudyFoldersTopologically
@@ -90,7 +98,15 @@ internal data class BackupDbSnapshot(
     val activeTimers: List<ActiveTimerDto> = emptyList(),
     val activeWorkoutSessions: List<ActiveWorkoutSessionDto> = emptyList(),
     val pantryItems: List<PantryItemDto> = emptyList(),
-    val shoppingListItems: List<ShoppingListItemDto> = emptyList()
+    val shoppingListItems: List<ShoppingListItemDto> = emptyList(),
+    val mealPlans: List<MealPlanDto> = emptyList(),
+    val mealPlanItems: List<MealPlanItemDto> = emptyList(),
+    val workoutPrograms: List<WorkoutProgramDto> = emptyList(),
+    val workoutProgramExercises: List<WorkoutProgramExerciseDto> = emptyList(),
+    val aiMealAnalyses: List<AiMealAnalysisDto> = emptyList(),
+    val aiBodyAnalyses: List<AiBodyAnalysisDto> = emptyList(),
+    val weeklyCheckIns: List<WeeklyCheckInDto> = emptyList(),
+    val aiCoachMessages: List<AiCoachMessageDto> = emptyList()
 )
 
 @Serializable
@@ -104,7 +120,10 @@ internal data class UserProfileDto(
     val goal: String,
     val weeklyTrainingTarget: Int,
     val sleepTargetHours: Double,
-    val lockMode: String = "OFF"
+    val lockMode: String = "OFF",
+    val adaptiveKcalOverride: Int? = null,
+    val activeProgramId: String? = null,
+    val activeProgramNextDayIndex: Int = 0
 )
 
 @Serializable
@@ -146,7 +165,10 @@ internal data class RecipeDto(
     val name: String,
     val servings: Int = 1,
     val notes: String = "",
-    val createdAtEpochMillis: Long
+    val createdAtEpochMillis: Long,
+    val cuisineTag: String = "DACH",
+    val dietTagsCsv: String = "",
+    val prepMinutes: Int = 15
 )
 
 @Serializable
@@ -363,6 +385,114 @@ internal data class ShoppingListItemDto(
     val createdAtEpochMillis: Long = 0L
 )
 
+@Serializable
+internal data class MealPlanDto(
+    val id: Long = 0,
+    val title: String,
+    val daysCount: Int,
+    val mealsPerDay: Int,
+    val targetKcal: Int,
+    val cuisinesCsv: String = "",
+    val dietsCsv: String = "",
+    val generatedByAi: Boolean = false,
+    val createdAtEpochMillis: Long
+)
+
+@Serializable
+internal data class MealPlanItemDto(
+    val id: Long = 0,
+    val planId: Long,
+    val dayIndex: Int,
+    val mealSlot: String,
+    val dishName: String,
+    val cuisineTag: String = "International",
+    val prepMinutes: Int = 15,
+    val ingredientsText: String = "",
+    val instructions: String = "",
+    val kcal: Int,
+    val proteinG: Double,
+    val carbsG: Double,
+    val fatG: Double,
+    val loggedMealId: Long? = null
+)
+
+@Serializable
+internal data class WorkoutProgramDto(
+    val id: String,
+    val name: String,
+    val location: String,
+    val level: String,
+    val daysPerWeek: Int,
+    val goalTag: String,
+    val description: String
+)
+
+@Serializable
+internal data class WorkoutProgramExerciseDto(
+    val id: Long = 0,
+    val programId: String,
+    val dayIndex: Int,
+    val dayTitle: String,
+    val exerciseOrder: Int,
+    val exerciseCanonicalId: String,
+    val targetSets: Int,
+    val repRange: String,
+    val restSeconds: Int
+)
+
+@Serializable
+internal data class AiMealAnalysisDto(
+    val id: Long = 0,
+    val dateIso: String,
+    val dishName: String,
+    val cuisineTag: String,
+    val sourceKind: String,
+    val componentsJson: String,
+    val kcal: Int,
+    val proteinG: Double,
+    val carbsG: Double,
+    val fatG: Double,
+    val fiberG: Double = 0.0,
+    val qualityScore: Int = 70,
+    val verdictDe: String = "",
+    val tipsText: String = "",
+    val mealLogId: Long? = null,
+    val createdAtEpochMillis: Long
+)
+
+@Serializable
+internal data class AiBodyAnalysisDto(
+    val id: Long = 0,
+    val dateIso: String,
+    val postureNotes: String,
+    val muscleBalanceNotes: String,
+    val focusRecommendations: String,
+    val disclaimerDe: String,
+    val createdAtEpochMillis: Long
+)
+
+@Serializable
+internal data class WeeklyCheckInDto(
+    val id: Long = 0,
+    val weekEndDateIso: String,
+    val avgWeightKg: Double? = null,
+    val weightDeltaKg: Double? = null,
+    val estimatedTdeeKcal: Int? = null,
+    val recommendedKcal: Int,
+    val previousKcal: Int,
+    val actionPlanText: String,
+    val accepted: Boolean = false,
+    val createdAtEpochMillis: Long
+)
+
+@Serializable
+internal data class AiCoachMessageDto(
+    val id: Long = 0,
+    val role: String,
+    val content: String,
+    val createdAtEpochMillis: Long
+)
+
 internal fun DatabaseSnapshot.toBackupDbSnapshot(): BackupDbSnapshot = BackupDbSnapshot(
     userProfiles = userProfiles.map { it.toDto() },
     foodItems = foodItems.map { it.toDto() },
@@ -386,7 +516,15 @@ internal fun DatabaseSnapshot.toBackupDbSnapshot(): BackupDbSnapshot = BackupDbS
     activeTimers = activeTimers.map { it.toDto() },
     activeWorkoutSessions = activeWorkoutSessions.map { it.toDto() },
     pantryItems = pantryItems.map { it.toDto() },
-    shoppingListItems = shoppingListItems.map { it.toDto() }
+    shoppingListItems = shoppingListItems.map { it.toDto() },
+    mealPlans = mealPlans.map { it.toDto() },
+    mealPlanItems = mealPlanItems.map { it.toDto() },
+    workoutPrograms = workoutPrograms.map { it.toDto() },
+    workoutProgramExercises = workoutProgramExercises.map { it.toDto() },
+    aiMealAnalyses = aiMealAnalyses.map { it.toDto() },
+    aiBodyAnalyses = aiBodyAnalyses.map { it.toDto() },
+    weeklyCheckIns = weeklyCheckIns.map { it.toDto() },
+    aiCoachMessages = aiCoachMessages.map { it.toDto() }
 )
 
 internal fun BackupDbSnapshot.toDatabaseSnapshot(): DatabaseSnapshot = DatabaseSnapshot(
@@ -412,7 +550,15 @@ internal fun BackupDbSnapshot.toDatabaseSnapshot(): DatabaseSnapshot = DatabaseS
     activeTimers = activeTimers.map { it.toEntity() },
     activeWorkoutSessions = activeWorkoutSessions.map { it.toEntity() },
     pantryItems = pantryItems.map { it.toEntity() },
-    shoppingListItems = shoppingListItems.map { it.toEntity() }
+    shoppingListItems = shoppingListItems.map { it.toEntity() },
+    mealPlans = mealPlans.map { it.toEntity() },
+    mealPlanItems = mealPlanItems.map { it.toEntity() },
+    workoutPrograms = workoutPrograms.map { it.toEntity() },
+    workoutProgramExercises = workoutProgramExercises.map { it.toEntity() },
+    aiMealAnalyses = aiMealAnalyses.map { it.toEntity() },
+    aiBodyAnalyses = aiBodyAnalyses.map { it.toEntity() },
+    weeklyCheckIns = weeklyCheckIns.map { it.toEntity() },
+    aiCoachMessages = aiCoachMessages.map { it.toEntity() }
 )
 
 private fun UserProfileEntity.toDto() = UserProfileDto(
@@ -425,7 +571,10 @@ private fun UserProfileEntity.toDto() = UserProfileDto(
     goal = goal,
     weeklyTrainingTarget = weeklyTrainingTarget,
     sleepTargetHours = sleepTargetHours,
-    lockMode = lockMode
+    lockMode = lockMode,
+    adaptiveKcalOverride = adaptiveKcalOverride,
+    activeProgramId = activeProgramId,
+    activeProgramNextDayIndex = activeProgramNextDayIndex
 )
 
 private fun UserProfileDto.toEntity() = UserProfileEntity(
@@ -438,7 +587,10 @@ private fun UserProfileDto.toEntity() = UserProfileEntity(
     goal = goal,
     weeklyTrainingTarget = weeklyTrainingTarget,
     sleepTargetHours = sleepTargetHours,
-    lockMode = lockMode
+    lockMode = lockMode,
+    adaptiveKcalOverride = adaptiveKcalOverride,
+    activeProgramId = activeProgramId,
+    activeProgramNextDayIndex = activeProgramNextDayIndex
 )
 
 private fun FoodItemEntity.toDto() = FoodItemDto(
@@ -508,7 +660,10 @@ private fun RecipeEntity.toDto() = RecipeDto(
     name = name,
     servings = servings,
     notes = notes,
-    createdAtEpochMillis = createdAtEpochMillis
+    createdAtEpochMillis = createdAtEpochMillis,
+    cuisineTag = cuisineTag,
+    dietTagsCsv = dietTagsCsv,
+    prepMinutes = prepMinutes
 )
 
 private fun RecipeDto.toEntity() = RecipeEntity(
@@ -516,7 +671,10 @@ private fun RecipeDto.toEntity() = RecipeEntity(
     name = name,
     servings = servings,
     notes = notes,
-    createdAtEpochMillis = createdAtEpochMillis
+    createdAtEpochMillis = createdAtEpochMillis,
+    cuisineTag = cuisineTag,
+    dietTagsCsv = dietTagsCsv,
+    prepMinutes = prepMinutes
 )
 
 private fun RecipeIngredientEntity.toDto() = RecipeIngredientDto(
@@ -909,6 +1067,106 @@ private fun ShoppingListItemDto.toEntity() = ShoppingListItemEntity(
     createdAtEpochMillis = createdAtEpochMillis
 )
 
+private fun MealPlanEntity.toDto() = MealPlanDto(
+    id = id, title = title, daysCount = daysCount, mealsPerDay = mealsPerDay,
+    targetKcal = targetKcal, cuisinesCsv = cuisinesCsv, dietsCsv = dietsCsv,
+    generatedByAi = generatedByAi, createdAtEpochMillis = createdAtEpochMillis
+)
+
+private fun MealPlanDto.toEntity() = MealPlanEntity(
+    id = id, title = title, daysCount = daysCount, mealsPerDay = mealsPerDay,
+    targetKcal = targetKcal, cuisinesCsv = cuisinesCsv, dietsCsv = dietsCsv,
+    generatedByAi = generatedByAi, createdAtEpochMillis = createdAtEpochMillis
+)
+
+private fun MealPlanItemEntity.toDto() = MealPlanItemDto(
+    id = id, planId = planId, dayIndex = dayIndex, mealSlot = mealSlot, dishName = dishName,
+    cuisineTag = cuisineTag, prepMinutes = prepMinutes, ingredientsText = ingredientsText,
+    instructions = instructions, kcal = kcal, proteinG = proteinG, carbsG = carbsG,
+    fatG = fatG, loggedMealId = loggedMealId
+)
+
+private fun MealPlanItemDto.toEntity() = MealPlanItemEntity(
+    id = id, planId = planId, dayIndex = dayIndex, mealSlot = mealSlot, dishName = dishName,
+    cuisineTag = cuisineTag, prepMinutes = prepMinutes, ingredientsText = ingredientsText,
+    instructions = instructions, kcal = kcal, proteinG = proteinG, carbsG = carbsG,
+    fatG = fatG, loggedMealId = loggedMealId
+)
+
+private fun WorkoutProgramEntity.toDto() = WorkoutProgramDto(
+    id = id, name = name, location = location, level = level,
+    daysPerWeek = daysPerWeek, goalTag = goalTag, description = description
+)
+
+private fun WorkoutProgramDto.toEntity() = WorkoutProgramEntity(
+    id = id, name = name, location = location, level = level,
+    daysPerWeek = daysPerWeek, goalTag = goalTag, description = description
+)
+
+private fun WorkoutProgramExerciseEntity.toDto() = WorkoutProgramExerciseDto(
+    id = id, programId = programId, dayIndex = dayIndex, dayTitle = dayTitle,
+    exerciseOrder = exerciseOrder, exerciseCanonicalId = exerciseCanonicalId,
+    targetSets = targetSets, repRange = repRange, restSeconds = restSeconds
+)
+
+private fun WorkoutProgramExerciseDto.toEntity() = WorkoutProgramExerciseEntity(
+    id = id, programId = programId, dayIndex = dayIndex, dayTitle = dayTitle,
+    exerciseOrder = exerciseOrder, exerciseCanonicalId = exerciseCanonicalId,
+    targetSets = targetSets, repRange = repRange, restSeconds = restSeconds
+)
+
+private fun AiMealAnalysisEntity.toDto() = AiMealAnalysisDto(
+    id = id, dateIso = dateIso, dishName = dishName, cuisineTag = cuisineTag,
+    sourceKind = sourceKind, componentsJson = componentsJson, kcal = kcal,
+    proteinG = proteinG, carbsG = carbsG, fatG = fatG, fiberG = fiberG,
+    qualityScore = qualityScore, verdictDe = verdictDe, tipsText = tipsText,
+    mealLogId = mealLogId, createdAtEpochMillis = createdAtEpochMillis
+)
+
+private fun AiMealAnalysisDto.toEntity() = AiMealAnalysisEntity(
+    id = id, dateIso = dateIso, dishName = dishName, cuisineTag = cuisineTag,
+    sourceKind = sourceKind, componentsJson = componentsJson, kcal = kcal,
+    proteinG = proteinG, carbsG = carbsG, fatG = fatG, fiberG = fiberG,
+    qualityScore = qualityScore, verdictDe = verdictDe, tipsText = tipsText,
+    mealLogId = mealLogId, createdAtEpochMillis = createdAtEpochMillis
+)
+
+private fun AiBodyAnalysisEntity.toDto() = AiBodyAnalysisDto(
+    id = id, dateIso = dateIso, postureNotes = postureNotes,
+    muscleBalanceNotes = muscleBalanceNotes, focusRecommendations = focusRecommendations,
+    disclaimerDe = disclaimerDe, createdAtEpochMillis = createdAtEpochMillis
+)
+
+private fun AiBodyAnalysisDto.toEntity() = AiBodyAnalysisEntity(
+    id = id, dateIso = dateIso, postureNotes = postureNotes,
+    muscleBalanceNotes = muscleBalanceNotes, focusRecommendations = focusRecommendations,
+    disclaimerDe = disclaimerDe, createdAtEpochMillis = createdAtEpochMillis
+)
+
+private fun WeeklyCheckInEntity.toDto() = WeeklyCheckInDto(
+    id = id, weekEndDateIso = weekEndDateIso, avgWeightKg = avgWeightKg,
+    weightDeltaKg = weightDeltaKg, estimatedTdeeKcal = estimatedTdeeKcal,
+    recommendedKcal = recommendedKcal, previousKcal = previousKcal,
+    actionPlanText = actionPlanText, accepted = accepted,
+    createdAtEpochMillis = createdAtEpochMillis
+)
+
+private fun WeeklyCheckInDto.toEntity() = WeeklyCheckInEntity(
+    id = id, weekEndDateIso = weekEndDateIso, avgWeightKg = avgWeightKg,
+    weightDeltaKg = weightDeltaKg, estimatedTdeeKcal = estimatedTdeeKcal,
+    recommendedKcal = recommendedKcal, previousKcal = previousKcal,
+    actionPlanText = actionPlanText, accepted = accepted,
+    createdAtEpochMillis = createdAtEpochMillis
+)
+
+private fun AiCoachMessageEntity.toDto() = AiCoachMessageDto(
+    id = id, role = role, content = content, createdAtEpochMillis = createdAtEpochMillis
+)
+
+private fun AiCoachMessageDto.toEntity() = AiCoachMessageEntity(
+    id = id, role = role, content = content, createdAtEpochMillis = createdAtEpochMillis
+)
+
 @OptIn(ExperimentalEncodingApi::class)
 class BackupManager(
     private val db: FitStudyDatabase,
@@ -1122,11 +1380,11 @@ class BackupManager(
     }
 
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 2
+        const val CURRENT_SCHEMA_VERSION = 3
         private const val MIN_PASSWORD_LENGTH = 6
-        private const val DEFAULT_APP_VERSION = "1.1.0"
+        private const val DEFAULT_APP_VERSION = "2.0.0"
 
-        private val SUPPORTED_SCHEMA_VERSIONS = setOf(1, CURRENT_SCHEMA_VERSION)
+        private val SUPPORTED_SCHEMA_VERSIONS = setOf(1, 2, CURRENT_SCHEMA_VERSION)
         private val BACKED_UP_CATEGORIES = listOf(
             PrivateFileCategory.PROGRESS_PHOTOS,
             PrivateFileCategory.STUDY_ATTACHMENTS

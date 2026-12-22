@@ -29,7 +29,10 @@ data class UserProfile(
     val goal: GoalType,
     val weeklyTrainingTarget: Int,
     val sleepTargetHours: Double,
-    val lockMode: String = "OFF"
+    val lockMode: String = "OFF",
+    val adaptiveKcalOverride: Int? = null,
+    val activeProgramId: String? = null,
+    val activeProgramNextDayIndex: Int = 0
 )
 
 sealed interface AgeCheckResult {

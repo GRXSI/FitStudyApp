@@ -471,7 +471,7 @@ class SleepCorrectionAndMigrationTest {
             db.backupDao().clearAllTablesInFkOrder()
             val v2Result = manager.restoreEncryptedBackup("geheim123", v2Archive)
             assertTrue(v2Result is RestoreResult.Success)
-            assertEquals(2, (v2Result as RestoreResult.Success).manifest.schemaVersion)
+            assertEquals(BackupManager.CURRENT_SCHEMA_VERSION, (v2Result as RestoreResult.Success).manifest.schemaVersion)
             assertEquals(1, db.pantryDao().getAll().size)
             assertEquals(1, db.shoppingListDao().getAll().size)
         } finally {

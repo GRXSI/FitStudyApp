@@ -38,7 +38,10 @@ data class UserProfileEntity(
     val goal: String,
     val weeklyTrainingTarget: Int,
     val sleepTargetHours: Double,
-    val lockMode: String = "OFF"
+    val lockMode: String = "OFF",
+    @ColumnInfo(defaultValue = "NULL") val adaptiveKcalOverride: Int? = null,
+    @ColumnInfo(defaultValue = "NULL") val activeProgramId: String? = null,
+    @ColumnInfo(defaultValue = "0") val activeProgramNextDayIndex: Int = 0
 )
 
 @Entity(
@@ -93,7 +96,10 @@ data class RecipeEntity(
     val name: String,
     val servings: Int = 1,
     val notes: String = "",
-    val createdAtEpochMillis: Long
+    val createdAtEpochMillis: Long,
+    @ColumnInfo(defaultValue = "'DACH'") val cuisineTag: String = "DACH",
+    @ColumnInfo(defaultValue = "''") val dietTagsCsv: String = "",
+    @ColumnInfo(defaultValue = "15") val prepMinutes: Int = 15
 )
 
 @Entity(
@@ -443,6 +449,151 @@ data class ActiveTimerEntity(
     val pausedRemainingSeconds: Int? = null,
     val isRunning: Boolean,
     val startedAtEpochMillis: Long
+)
+
+@Entity(tableName = "meal_plans")
+data class MealPlanEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val daysCount: Int,
+    val mealsPerDay: Int,
+    val targetKcal: Int,
+    val cuisinesCsv: String = "",
+    val dietsCsv: String = "",
+    val generatedByAi: Boolean = false,
+    val createdAtEpochMillis: Long
+)
+
+@Entity(
+    tableName = "meal_plan_items",
+    foreignKeys = [
+        ForeignKey(
+            entity = MealPlanEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["planId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["planId"]),
+        Index(value = ["dayIndex"])
+    ]
+)
+data class MealPlanItemEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val planId: Long,
+    val dayIndex: Int,
+    val mealSlot: String,
+    val dishName: String,
+    val cuisineTag: String = "International",
+    val prepMinutes: Int = 15,
+    val ingredientsText: String = "",
+    val instructions: String = "",
+    val kcal: Int,
+    val proteinG: Double,
+    val carbsG: Double,
+    val fatG: Double,
+    val loggedMealId: Long? = null
+)
+
+@Entity(tableName = "workout_programs")
+data class WorkoutProgramEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val location: String,
+    val level: String,
+    val daysPerWeek: Int,
+    val goalTag: String,
+    val description: String
+)
+
+@Entity(
+    tableName = "workout_program_exercises",
+    foreignKeys = [
+        ForeignKey(
+            entity = WorkoutProgramEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["programId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["programId"]),
+        Index(value = ["dayIndex"])
+    ]
+)
+data class WorkoutProgramExerciseEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val programId: String,
+    val dayIndex: Int,
+    val dayTitle: String,
+    val exerciseOrder: Int,
+    val exerciseCanonicalId: String,
+    val targetSets: Int,
+    val repRange: String,
+    val restSeconds: Int
+)
+
+@Entity(
+    tableName = "ai_meal_analyses",
+    indices = [Index(value = ["dateIso"])]
+)
+data class AiMealAnalysisEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val dateIso: String,
+    val dishName: String,
+    val cuisineTag: String,
+    val sourceKind: String,
+    val componentsJson: String,
+    val kcal: Int,
+    val proteinG: Double,
+    val carbsG: Double,
+    val fatG: Double,
+    val fiberG: Double = 0.0,
+    val qualityScore: Int = 70,
+    val verdictDe: String = "",
+    val tipsText: String = "",
+    val mealLogId: Long? = null,
+    val createdAtEpochMillis: Long
+)
+
+@Entity(
+    tableName = "ai_body_analyses",
+    indices = [Index(value = ["dateIso"])]
+)
+data class AiBodyAnalysisEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val dateIso: String,
+    val postureNotes: String,
+    val muscleBalanceNotes: String,
+    val focusRecommendations: String,
+    val disclaimerDe: String,
+    val createdAtEpochMillis: Long
+)
+
+@Entity(
+    tableName = "weekly_checkins",
+    indices = [Index(value = ["weekEndDateIso"])]
+)
+data class WeeklyCheckInEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val weekEndDateIso: String,
+    val avgWeightKg: Double? = null,
+    val weightDeltaKg: Double? = null,
+    val estimatedTdeeKcal: Int? = null,
+    val recommendedKcal: Int,
+    val previousKcal: Int,
+    val actionPlanText: String,
+    val accepted: Boolean = false,
+    val createdAtEpochMillis: Long
+)
+
+@Entity(tableName = "ai_coach_messages")
+data class AiCoachMessageEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val role: String,
+    val content: String,
+    val createdAtEpochMillis: Long
 )
 
 // --- Search ---
@@ -1006,6 +1157,129 @@ interface ActiveTimerDao {
     suspend fun deleteById(id: String)
 }
 
+@Dao
+interface MealPlanDao {
+    @Query("SELECT * FROM meal_plans ORDER BY createdAtEpochMillis DESC, id DESC")
+    suspend fun getAllPlans(): List<MealPlanEntity>
+
+    @Query("SELECT * FROM meal_plans ORDER BY createdAtEpochMillis DESC, id DESC LIMIT 1")
+    suspend fun getLatestPlan(): MealPlanEntity?
+
+    @Query("SELECT * FROM meal_plan_items WHERE planId = :planId ORDER BY dayIndex ASC, id ASC")
+    suspend fun itemsForPlan(planId: Long): List<MealPlanItemEntity>
+
+    @Query("SELECT * FROM meal_plan_items WHERE id = :itemId")
+    suspend fun getItemById(itemId: Long): MealPlanItemEntity?
+
+    @Insert
+    suspend fun insertPlan(plan: MealPlanEntity): Long
+
+    @Insert
+    suspend fun insertItems(items: List<MealPlanItemEntity>): List<Long>
+
+    @Query("UPDATE meal_plan_items SET loggedMealId = :mealLogId WHERE id = :itemId")
+    suspend fun markItemLogged(itemId: Long, mealLogId: Long)
+
+    @Query("DELETE FROM meal_plans WHERE id = :planId")
+    suspend fun deletePlan(planId: Long)
+
+    @Transaction
+    suspend fun insertPlanWithItems(plan: MealPlanEntity, items: List<MealPlanItemEntity>): Long {
+        val planId = insertPlan(plan)
+        if (items.isNotEmpty()) {
+            insertItems(items.map { it.copy(planId = planId) })
+        }
+        return planId
+    }
+}
+
+@Dao
+interface WorkoutProgramDao {
+    @Query("SELECT COUNT(*) FROM workout_programs")
+    suspend fun countPrograms(): Int
+
+    @Query("SELECT * FROM workout_programs ORDER BY daysPerWeek ASC, name ASC")
+    suspend fun getAllPrograms(): List<WorkoutProgramEntity>
+
+    @Query("SELECT * FROM workout_programs WHERE id = :programId")
+    suspend fun getProgramById(programId: String): WorkoutProgramEntity?
+
+    @Query("SELECT * FROM workout_program_exercises WHERE programId = :programId ORDER BY dayIndex ASC, exerciseOrder ASC")
+    suspend fun exercisesForProgram(programId: String): List<WorkoutProgramExerciseEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProgram(program: WorkoutProgramEntity)
+
+    @Query("DELETE FROM workout_program_exercises WHERE programId = :programId")
+    suspend fun deleteExercisesForProgram(programId: String)
+
+    @Insert
+    suspend fun insertProgramExercises(items: List<WorkoutProgramExerciseEntity>)
+
+    @Transaction
+    suspend fun upsertProgramWithExercises(
+        program: WorkoutProgramEntity,
+        exercises: List<WorkoutProgramExerciseEntity>
+    ) {
+        upsertProgram(program)
+        deleteExercisesForProgram(program.id)
+        if (exercises.isNotEmpty()) {
+            insertProgramExercises(exercises)
+        }
+    }
+}
+
+@Dao
+interface AiMealAnalysisDao {
+    @Query("SELECT * FROM ai_meal_analyses ORDER BY createdAtEpochMillis DESC, id DESC LIMIT :limit")
+    suspend fun recent(limit: Int = 20): List<AiMealAnalysisEntity>
+
+    @Insert
+    suspend fun insert(entry: AiMealAnalysisEntity): Long
+
+    @Query("UPDATE ai_meal_analyses SET mealLogId = :mealLogId WHERE id = :id")
+    suspend fun linkMealLog(id: Long, mealLogId: Long)
+}
+
+@Dao
+interface AiBodyAnalysisDao {
+    @Query("SELECT * FROM ai_body_analyses ORDER BY createdAtEpochMillis DESC, id DESC LIMIT :limit")
+    suspend fun recent(limit: Int = 15): List<AiBodyAnalysisEntity>
+
+    @Insert
+    suspend fun insert(entry: AiBodyAnalysisEntity): Long
+
+    @Query("DELETE FROM ai_body_analyses WHERE id = :id")
+    suspend fun deleteById(id: Long): Int
+}
+
+@Dao
+interface WeeklyCheckInDao {
+    @Query("SELECT * FROM weekly_checkins ORDER BY createdAtEpochMillis DESC, id DESC LIMIT :limit")
+    suspend fun recent(limit: Int = 12): List<WeeklyCheckInEntity>
+
+    @Query("SELECT * FROM weekly_checkins ORDER BY createdAtEpochMillis DESC, id DESC LIMIT 1")
+    suspend fun latest(): WeeklyCheckInEntity?
+
+    @Insert
+    suspend fun insert(entry: WeeklyCheckInEntity): Long
+
+    @Query("UPDATE weekly_checkins SET accepted = :accepted WHERE id = :id")
+    suspend fun setAccepted(id: Long, accepted: Boolean)
+}
+
+@Dao
+interface AiCoachMessageDao {
+    @Query("SELECT * FROM ai_coach_messages ORDER BY createdAtEpochMillis ASC, id ASC")
+    suspend fun getAll(): List<AiCoachMessageEntity>
+
+    @Insert
+    suspend fun insert(message: AiCoachMessageEntity): Long
+
+    @Query("DELETE FROM ai_coach_messages")
+    suspend fun clearAll()
+}
+
 data class DatabaseSnapshot(
     val userProfiles: List<UserProfileEntity>,
     val foodItems: List<FoodItemEntity>,
@@ -1029,7 +1303,15 @@ data class DatabaseSnapshot(
     val activeTimers: List<ActiveTimerEntity>,
     val activeWorkoutSessions: List<ActiveWorkoutSessionEntity> = emptyList(),
     val pantryItems: List<PantryItemEntity> = emptyList(),
-    val shoppingListItems: List<ShoppingListItemEntity> = emptyList()
+    val shoppingListItems: List<ShoppingListItemEntity> = emptyList(),
+    val mealPlans: List<MealPlanEntity> = emptyList(),
+    val mealPlanItems: List<MealPlanItemEntity> = emptyList(),
+    val workoutPrograms: List<WorkoutProgramEntity> = emptyList(),
+    val workoutProgramExercises: List<WorkoutProgramExerciseEntity> = emptyList(),
+    val aiMealAnalyses: List<AiMealAnalysisEntity> = emptyList(),
+    val aiBodyAnalyses: List<AiBodyAnalysisEntity> = emptyList(),
+    val weeklyCheckIns: List<WeeklyCheckInEntity> = emptyList(),
+    val aiCoachMessages: List<AiCoachMessageEntity> = emptyList()
 )
 
 @Dao
@@ -1103,6 +1385,30 @@ interface BackupDao {
     @Query("SELECT * FROM shopping_list_items ORDER BY id ASC")
     suspend fun getAllShoppingListItems(): List<ShoppingListItemEntity>
 
+    @Query("SELECT * FROM meal_plans ORDER BY id ASC")
+    suspend fun getAllMealPlans(): List<MealPlanEntity>
+
+    @Query("SELECT * FROM meal_plan_items ORDER BY id ASC")
+    suspend fun getAllMealPlanItems(): List<MealPlanItemEntity>
+
+    @Query("SELECT * FROM workout_programs ORDER BY id ASC")
+    suspend fun getAllWorkoutPrograms(): List<WorkoutProgramEntity>
+
+    @Query("SELECT * FROM workout_program_exercises ORDER BY id ASC")
+    suspend fun getAllWorkoutProgramExercises(): List<WorkoutProgramExerciseEntity>
+
+    @Query("SELECT * FROM ai_meal_analyses ORDER BY id ASC")
+    suspend fun getAllAiMealAnalyses(): List<AiMealAnalysisEntity>
+
+    @Query("SELECT * FROM ai_body_analyses ORDER BY id ASC")
+    suspend fun getAllAiBodyAnalyses(): List<AiBodyAnalysisEntity>
+
+    @Query("SELECT * FROM weekly_checkins ORDER BY id ASC")
+    suspend fun getAllWeeklyCheckIns(): List<WeeklyCheckInEntity>
+
+    @Query("SELECT * FROM ai_coach_messages ORDER BY id ASC")
+    suspend fun getAllAiCoachMessages(): List<AiCoachMessageEntity>
+
     @Query("DELETE FROM recipe_ingredients")
     suspend fun deleteAllRecipeIngredients()
 
@@ -1168,6 +1474,30 @@ interface BackupDao {
 
     @Query("DELETE FROM shopping_list_items")
     suspend fun deleteAllShoppingListItems()
+
+    @Query("DELETE FROM meal_plan_items")
+    suspend fun deleteAllMealPlanItems()
+
+    @Query("DELETE FROM meal_plans")
+    suspend fun deleteAllMealPlans()
+
+    @Query("DELETE FROM workout_program_exercises")
+    suspend fun deleteAllWorkoutProgramExercises()
+
+    @Query("DELETE FROM workout_programs")
+    suspend fun deleteAllWorkoutPrograms()
+
+    @Query("DELETE FROM ai_meal_analyses")
+    suspend fun deleteAllAiMealAnalyses()
+
+    @Query("DELETE FROM ai_body_analyses")
+    suspend fun deleteAllAiBodyAnalyses()
+
+    @Query("DELETE FROM weekly_checkins")
+    suspend fun deleteAllWeeklyCheckIns()
+
+    @Query("DELETE FROM ai_coach_messages")
+    suspend fun deleteAllAiCoachMessages()
 
     @Query("DELETE FROM user_profile")
     suspend fun deleteAllUserProfiles()
@@ -1241,6 +1571,30 @@ interface BackupDao {
     @Insert
     suspend fun insertShoppingListItems(items: List<ShoppingListItemEntity>)
 
+    @Insert
+    suspend fun insertMealPlans(items: List<MealPlanEntity>)
+
+    @Insert
+    suspend fun insertMealPlanItems(items: List<MealPlanItemEntity>)
+
+    @Insert
+    suspend fun insertWorkoutPrograms(items: List<WorkoutProgramEntity>)
+
+    @Insert
+    suspend fun insertWorkoutProgramExercises(items: List<WorkoutProgramExerciseEntity>)
+
+    @Insert
+    suspend fun insertAiMealAnalyses(items: List<AiMealAnalysisEntity>)
+
+    @Insert
+    suspend fun insertAiBodyAnalyses(items: List<AiBodyAnalysisEntity>)
+
+    @Insert
+    suspend fun insertWeeklyCheckIns(items: List<WeeklyCheckInEntity>)
+
+    @Insert
+    suspend fun insertAiCoachMessages(items: List<AiCoachMessageEntity>)
+
     @Transaction
     suspend fun captureSnapshot(): DatabaseSnapshot = DatabaseSnapshot(
         userProfiles = getAllUserProfiles(),
@@ -1265,7 +1619,15 @@ interface BackupDao {
         activeTimers = getAllActiveTimers(),
         activeWorkoutSessions = getAllActiveWorkoutSessions(),
         pantryItems = getAllPantryItems(),
-        shoppingListItems = getAllShoppingListItems()
+        shoppingListItems = getAllShoppingListItems(),
+        mealPlans = getAllMealPlans(),
+        mealPlanItems = getAllMealPlanItems(),
+        workoutPrograms = getAllWorkoutPrograms(),
+        workoutProgramExercises = getAllWorkoutProgramExercises(),
+        aiMealAnalyses = getAllAiMealAnalyses(),
+        aiBodyAnalyses = getAllAiBodyAnalyses(),
+        weeklyCheckIns = getAllWeeklyCheckIns(),
+        aiCoachMessages = getAllAiCoachMessages()
     )
 
     @Transaction
@@ -1298,6 +1660,14 @@ interface BackupDao {
         deleteAllActiveWorkoutSessions()
         deleteAllPantryItems()
         deleteAllShoppingListItems()
+        deleteAllMealPlanItems()
+        deleteAllMealPlans()
+        deleteAllWorkoutProgramExercises()
+        deleteAllWorkoutPrograms()
+        deleteAllAiMealAnalyses()
+        deleteAllAiBodyAnalyses()
+        deleteAllWeeklyCheckIns()
+        deleteAllAiCoachMessages()
         deleteAllUserProfiles()
     }
 
@@ -1335,6 +1705,14 @@ interface BackupDao {
         if (snapshot.activeWorkoutSessions.isNotEmpty()) insertActiveWorkoutSessions(snapshot.activeWorkoutSessions)
         if (snapshot.pantryItems.isNotEmpty()) insertPantryItems(snapshot.pantryItems)
         if (snapshot.shoppingListItems.isNotEmpty()) insertShoppingListItems(snapshot.shoppingListItems)
+        if (snapshot.mealPlans.isNotEmpty()) insertMealPlans(snapshot.mealPlans)
+        if (snapshot.mealPlanItems.isNotEmpty()) insertMealPlanItems(snapshot.mealPlanItems)
+        if (snapshot.workoutPrograms.isNotEmpty()) insertWorkoutPrograms(snapshot.workoutPrograms)
+        if (snapshot.workoutProgramExercises.isNotEmpty()) insertWorkoutProgramExercises(snapshot.workoutProgramExercises)
+        if (snapshot.aiMealAnalyses.isNotEmpty()) insertAiMealAnalyses(snapshot.aiMealAnalyses)
+        if (snapshot.aiBodyAnalyses.isNotEmpty()) insertAiBodyAnalyses(snapshot.aiBodyAnalyses)
+        if (snapshot.weeklyCheckIns.isNotEmpty()) insertWeeklyCheckIns(snapshot.weeklyCheckIns)
+        if (snapshot.aiCoachMessages.isNotEmpty()) insertAiCoachMessages(snapshot.aiCoachMessages)
     }
 }
 
@@ -1413,9 +1791,17 @@ internal fun sortStudyFoldersTopologically(
         ActiveTimerEntity::class,
         ActiveWorkoutSessionEntity::class,
         PantryItemEntity::class,
-        ShoppingListItemEntity::class
+        ShoppingListItemEntity::class,
+        MealPlanEntity::class,
+        MealPlanItemEntity::class,
+        WorkoutProgramEntity::class,
+        WorkoutProgramExerciseEntity::class,
+        AiMealAnalysisEntity::class,
+        AiBodyAnalysisEntity::class,
+        WeeklyCheckInEntity::class,
+        AiCoachMessageEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 @ConstructedBy(FitStudyDatabaseConstructor::class)
@@ -1440,6 +1826,12 @@ abstract class FitStudyDatabase : RoomDatabase() {
     abstract fun activeWorkoutDao(): ActiveWorkoutDao
     abstract fun pantryDao(): PantryDao
     abstract fun shoppingListDao(): ShoppingListDao
+    abstract fun mealPlanDao(): MealPlanDao
+    abstract fun workoutProgramDao(): WorkoutProgramDao
+    abstract fun aiMealAnalysisDao(): AiMealAnalysisDao
+    abstract fun aiBodyAnalysisDao(): AiBodyAnalysisDao
+    abstract fun weeklyCheckInDao(): WeeklyCheckInDao
+    abstract fun aiCoachMessageDao(): AiCoachMessageDao
     abstract fun backupDao(): BackupDao
 
     fun searchDao(): SearchDao = SearchDao(this)
@@ -1507,6 +1899,150 @@ abstract class FitStudyDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE user_profile ADD COLUMN adaptiveKcalOverride INTEGER DEFAULT NULL")
+                connection.execSQL("ALTER TABLE user_profile ADD COLUMN activeProgramId TEXT DEFAULT NULL")
+                connection.execSQL("ALTER TABLE user_profile ADD COLUMN activeProgramNextDayIndex INTEGER NOT NULL DEFAULT 0")
+                connection.execSQL("ALTER TABLE recipes ADD COLUMN cuisineTag TEXT NOT NULL DEFAULT 'DACH'")
+                connection.execSQL("ALTER TABLE recipes ADD COLUMN dietTagsCsv TEXT NOT NULL DEFAULT ''")
+                connection.execSQL("ALTER TABLE recipes ADD COLUMN prepMinutes INTEGER NOT NULL DEFAULT 15")
+                connection.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS meal_plans (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        title TEXT NOT NULL,
+                        daysCount INTEGER NOT NULL,
+                        mealsPerDay INTEGER NOT NULL,
+                        targetKcal INTEGER NOT NULL,
+                        cuisinesCsv TEXT NOT NULL,
+                        dietsCsv TEXT NOT NULL,
+                        generatedByAi INTEGER NOT NULL,
+                        createdAtEpochMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                connection.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS meal_plan_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        planId INTEGER NOT NULL,
+                        dayIndex INTEGER NOT NULL,
+                        mealSlot TEXT NOT NULL,
+                        dishName TEXT NOT NULL,
+                        cuisineTag TEXT NOT NULL,
+                        prepMinutes INTEGER NOT NULL,
+                        ingredientsText TEXT NOT NULL,
+                        instructions TEXT NOT NULL,
+                        kcal INTEGER NOT NULL,
+                        proteinG REAL NOT NULL,
+                        carbsG REAL NOT NULL,
+                        fatG REAL NOT NULL,
+                        loggedMealId INTEGER,
+                        FOREIGN KEY(planId) REFERENCES meal_plans(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                connection.execSQL("CREATE INDEX IF NOT EXISTS index_meal_plan_items_planId ON meal_plan_items (planId)")
+                connection.execSQL("CREATE INDEX IF NOT EXISTS index_meal_plan_items_dayIndex ON meal_plan_items (dayIndex)")
+                connection.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS workout_programs (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        location TEXT NOT NULL,
+                        level TEXT NOT NULL,
+                        daysPerWeek INTEGER NOT NULL,
+                        goalTag TEXT NOT NULL,
+                        description TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                connection.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS workout_program_exercises (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        programId TEXT NOT NULL,
+                        dayIndex INTEGER NOT NULL,
+                        dayTitle TEXT NOT NULL,
+                        exerciseOrder INTEGER NOT NULL,
+                        exerciseCanonicalId TEXT NOT NULL,
+                        targetSets INTEGER NOT NULL,
+                        repRange TEXT NOT NULL,
+                        restSeconds INTEGER NOT NULL,
+                        FOREIGN KEY(programId) REFERENCES workout_programs(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                connection.execSQL("CREATE INDEX IF NOT EXISTS index_workout_program_exercises_programId ON workout_program_exercises (programId)")
+                connection.execSQL("CREATE INDEX IF NOT EXISTS index_workout_program_exercises_dayIndex ON workout_program_exercises (dayIndex)")
+                connection.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS ai_meal_analyses (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        dateIso TEXT NOT NULL,
+                        dishName TEXT NOT NULL,
+                        cuisineTag TEXT NOT NULL,
+                        sourceKind TEXT NOT NULL,
+                        componentsJson TEXT NOT NULL,
+                        kcal INTEGER NOT NULL,
+                        proteinG REAL NOT NULL,
+                        carbsG REAL NOT NULL,
+                        fatG REAL NOT NULL,
+                        fiberG REAL NOT NULL,
+                        qualityScore INTEGER NOT NULL,
+                        verdictDe TEXT NOT NULL,
+                        tipsText TEXT NOT NULL,
+                        mealLogId INTEGER,
+                        createdAtEpochMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                connection.execSQL("CREATE INDEX IF NOT EXISTS index_ai_meal_analyses_dateIso ON ai_meal_analyses (dateIso)")
+                connection.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS ai_body_analyses (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        dateIso TEXT NOT NULL,
+                        postureNotes TEXT NOT NULL,
+                        muscleBalanceNotes TEXT NOT NULL,
+                        focusRecommendations TEXT NOT NULL,
+                        disclaimerDe TEXT NOT NULL,
+                        createdAtEpochMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                connection.execSQL("CREATE INDEX IF NOT EXISTS index_ai_body_analyses_dateIso ON ai_body_analyses (dateIso)")
+                connection.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS weekly_checkins (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        weekEndDateIso TEXT NOT NULL,
+                        avgWeightKg REAL,
+                        weightDeltaKg REAL,
+                        estimatedTdeeKcal INTEGER,
+                        recommendedKcal INTEGER NOT NULL,
+                        previousKcal INTEGER NOT NULL,
+                        actionPlanText TEXT NOT NULL,
+                        accepted INTEGER NOT NULL,
+                        createdAtEpochMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                connection.execSQL("CREATE INDEX IF NOT EXISTS index_weekly_checkins_weekEndDateIso ON weekly_checkins (weekEndDateIso)")
+                connection.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS ai_coach_messages (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        role TEXT NOT NULL,
+                        content TEXT NOT NULL,
+                        createdAtEpochMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun ftsCallback(): Callback = object : Callback() {
             override fun onCreate(connection: SQLiteConnection) {
                 super.onCreate(connection)
@@ -1531,7 +2067,7 @@ fun buildFitStudyDatabase(
 ): FitStudyDatabase = builder
     .setDriver(BundledSQLiteDriver())
     .setQueryCoroutineContext(Dispatchers.IO)
-    .addMigrations(FitStudyDatabase.MIGRATION_1_2)
+    .addMigrations(FitStudyDatabase.MIGRATION_1_2, FitStudyDatabase.MIGRATION_2_3)
     .addCallback(FitStudyDatabase.ftsCallback())
     .build()
 

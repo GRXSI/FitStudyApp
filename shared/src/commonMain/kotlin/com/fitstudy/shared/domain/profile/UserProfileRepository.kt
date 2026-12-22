@@ -4,6 +4,7 @@ import com.fitstudy.shared.core.AppClock
 import com.fitstudy.shared.db.FitStudyDatabase
 import com.fitstudy.shared.db.UserProfileEntity
 import kotlinx.datetime.LocalDate
+import kotlin.math.abs
 
 class UserProfileRepository(
     private val db: FitStudyDatabase,
@@ -16,6 +17,31 @@ class UserProfileRepository(
         }
         db.userProfileDao().upsert(profile.toEntity())
         return ageCheck
+    }
+
+    /**
+     * Updates an edited user profile while enforcing the 16+ gate and automatically resetting
+     * any accepted [UserProfile.adaptiveKcalOverride] if goal, activity level, or body weight
+     * changed materially (> 2 kg).
+     */
+    suspend fun updateProfileFromEditor(edited: UserProfile): Pair<AgeCheckResult, Boolean> {
+        val ageCheck = OnboardingValidator.validateAge(edited.birthDate, clock.today())
+        if (ageCheck is AgeCheckResult.RejectedUnderage) {
+            return ageCheck to false
+        }
+        val previous = loadProfile()
+        val shouldResetOverride = previous != null && previous.adaptiveKcalOverride != null && (
+            previous.goal != edited.goal ||
+                previous.activityLevel != edited.activityLevel ||
+                abs(previous.weightKg - edited.weightKg) > OVERRIDE_RESET_WEIGHT_DELTA_KG
+            )
+        val effective = if (shouldResetOverride) {
+            edited.copy(adaptiveKcalOverride = null)
+        } else {
+            edited
+        }
+        db.userProfileDao().upsert(effective.toEntity())
+        return ageCheck to shouldResetOverride
     }
 
     suspend fun loadProfile(): UserProfile? =
@@ -31,7 +57,10 @@ class UserProfileRepository(
         goal = goal.name,
         weeklyTrainingTarget = weeklyTrainingTarget,
         sleepTargetHours = sleepTargetHours,
-        lockMode = lockMode
+        lockMode = lockMode,
+        adaptiveKcalOverride = adaptiveKcalOverride,
+        activeProgramId = activeProgramId,
+        activeProgramNextDayIndex = activeProgramNextDayIndex
     )
 
     private fun UserProfileEntity.toDomain(): UserProfile = UserProfile(
@@ -43,10 +72,14 @@ class UserProfileRepository(
         goal = GoalType.valueOf(goal),
         weeklyTrainingTarget = weeklyTrainingTarget,
         sleepTargetHours = sleepTargetHours,
-        lockMode = lockMode
+        lockMode = lockMode,
+        adaptiveKcalOverride = adaptiveKcalOverride,
+        activeProgramId = activeProgramId,
+        activeProgramNextDayIndex = activeProgramNextDayIndex
     )
 
     private companion object {
         const val SINGLETON_PROFILE_ID = 1
+        const val OVERRIDE_RESET_WEIGHT_DELTA_KG = 2.0
     }
 }

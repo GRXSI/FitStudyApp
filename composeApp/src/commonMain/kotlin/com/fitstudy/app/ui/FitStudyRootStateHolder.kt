@@ -183,6 +183,7 @@ data class FitStudyUiState(
     val activeProgramDetail: WorkoutProgramDetail? = null,
     val selectedProgramDetail: WorkoutProgramDetail? = null,
     val liveSessionQueue: List<ProgramExerciseItem> = emptyList(),
+    val activeProgramIdForLive: String? = null,
     val activeProgramDayIndexForLive: Int? = null,
     val favoriteExercises: List<ExerciseEntity> = emptyList(),
     val exerciseSearchQuery: String = "",
@@ -469,21 +470,30 @@ class FitStudyRootStateHolder(
     }
 
     fun saveAiConfig(provider: AiProviderKind, apiKey: String?, model: String) {
-        aiConfigStore.setProvider(provider)
-        if (!apiKey.isNullOrBlank()) {
-            aiConfigStore.setApiKey(provider, apiKey.trim())
-        }
-        if (model.isNotBlank()) {
-            aiConfigStore.setModel(provider, model.trim())
-        }
-        _state.update {
-            it.copy(
-                aiProvider = provider,
-                aiModel = aiConfigStore.getModel(provider),
-                hasApiKeyForActiveProvider = !aiConfigStore.getApiKey(provider).isNullOrBlank(),
-                aiConnectionStatus = null,
-                statusMessage = "KI-Einstellungen für ${provider.name} sicher lokal gespeichert."
-            )
+        try {
+            aiConfigStore.setProvider(provider)
+            if (!apiKey.isNullOrBlank()) {
+                aiConfigStore.setApiKey(provider, apiKey.trim())
+            }
+            if (model.isNotBlank()) {
+                aiConfigStore.setModel(provider, model.trim())
+            }
+            _state.update {
+                it.copy(
+                    aiProvider = provider,
+                    aiModel = aiConfigStore.getModel(provider),
+                    hasApiKeyForActiveProvider = !aiConfigStore.getApiKey(provider).isNullOrBlank(),
+                    aiConnectionStatus = null,
+                    errorMessage = null,
+                    statusMessage = "KI-Einstellungen für ${provider.name} sicher lokal gespeichert."
+                )
+            }
+        } catch (e: Exception) {
+            _state.update {
+                it.copy(
+                    errorMessage = "API-Key konnte nicht sicher im Android Keystore verschlüsselt werden: ${e.message ?: "Unbekannter Fehler"}"
+                )
+            }
         }
     }
 
@@ -549,12 +559,14 @@ class FitStudyRootStateHolder(
         _state.update { current ->
             val unlocked = mode == AppLockMode.OFF
             val mustLockNow = AppLockController.requiresAuth(mode, current.selectedTab, unlocked)
+            val bodyLockedNow = AppLockController.requiresBodyAnalysisAuth(mode, unlocked)
             current.copy(
                 profile = updatedProfile ?: current.profile,
                 lockMode = mode,
                 isSessionUnlocked = unlocked,
                 showLockGate = mustLockNow,
                 pendingLockedTab = if (mustLockNow) current.selectedTab else null,
+                bodyAnalyses = if (bodyLockedNow) emptyList() else current.bodyAnalyses,
                 latestGhostPhotoBytes = if (mustLockNow) null else current.latestGhostPhotoBytes,
                 compareBeforePhotoBytes = if (mustLockNow) null else current.compareBeforePhotoBytes,
                 compareAfterPhotoBytes = if (mustLockNow) null else current.compareAfterPhotoBytes,
@@ -698,6 +710,7 @@ class FitStudyRootStateHolder(
                     isSessionUnlocked = false,
                     showLockGate = mustLock,
                     pendingLockedTab = if (mustLock) current.selectedTab else null,
+                    bodyAnalyses = emptyList(),
                     latestGhostPhotoBytes = null,
                     compareBeforePhotoBytes = null,
                     compareAfterPhotoBytes = null,
@@ -1375,7 +1388,7 @@ class FitStudyRootStateHolder(
         _state.update { it.copy(selectedProgramDetail = detail) }
     }
 
-    suspend fun activateWorkoutProgram(programId: String, syncWeeklyTarget: Boolean = true) {
+    suspend fun activateWorkoutProgram(programId: String, syncWeeklyTarget: Boolean = false) {
         val ok = workoutProgramRepository.activateProgram(programId, syncWeeklyTarget)
         if (ok) {
             refreshTraining()
@@ -1386,7 +1399,12 @@ class FitStudyRootStateHolder(
     }
 
     suspend fun startProgramDayAsLiveSession(dayPlan: ProgramDayPlan) {
-        val program = _state.value.selectedProgramDetail?.program ?: _state.value.activeProgramDetail?.program
+        val planProgramId = dayPlan.exercises.firstOrNull()?.spec?.programId
+        val program = planProgramId?.let { id ->
+            _state.value.workoutPrograms.firstOrNull { it.id == id }
+                ?: workoutProgramRepository.getProgramDetail(id)?.program
+        } ?: _state.value.activeProgramDetail?.program
+            ?: _state.value.selectedProgramDetail?.program
         val workoutType = if (program?.location == "HOME") WorkoutType.BODYWEIGHT else WorkoutType.STRENGTH
         val title = if (program != null) "${program.name}: ${dayPlan.dayTitle}" else dayPlan.dayTitle
         val active = workoutRepository.startLiveWorkout(type = workoutType, title = title)
@@ -1397,6 +1415,7 @@ class FitStudyRootStateHolder(
                 activeWorkoutElapsedSeconds = 0L,
                 activeWorkoutBurnedKcal = 0,
                 liveSessionQueue = dayPlan.exercises,
+                activeProgramIdForLive = program?.id,
                 activeProgramDayIndexForLive = dayPlan.dayIndex,
                 statusMessage = "Session '${dayPlan.dayTitle}' gestartet!"
             )
@@ -1505,7 +1524,10 @@ class FitStudyRootStateHolder(
             )
             val savedSession = db.workoutDao().getSessionById(savedId)
             val burned = savedSession?.burnedKcal ?: current.activeWorkoutBurnedKcal
-            if (current.activeProgramDayIndexForLive != null) {
+            if (current.activeProgramDayIndexForLive != null &&
+                current.activeProgramIdForLive != null &&
+                current.activeProgramIdForLive == current.profile?.activeProgramId
+            ) {
                 workoutProgramRepository.advanceProgramDay(current.activeProgramDayIndexForLive)
             }
             _state.update {
@@ -1515,6 +1537,7 @@ class FitStudyRootStateHolder(
                     activeWorkoutBurnedKcal = 0,
                     draftSets = emptyList(),
                     liveSessionQueue = emptyList(),
+                    activeProgramIdForLive = null,
                     activeProgramDayIndexForLive = null,
                     statusMessage = "Session beendet! ~${burned} kcal verbrannt & gespeichert."
                 )
@@ -1537,6 +1560,7 @@ class FitStudyRootStateHolder(
                 activeWorkoutBurnedKcal = 0,
                 draftSets = emptyList(),
                 liveSessionQueue = emptyList(),
+                activeProgramIdForLive = null,
                 activeProgramDayIndexForLive = null,
                 statusMessage = "Live-Training verworfen."
             )
@@ -1865,19 +1889,30 @@ class FitStudyRootStateHolder(
         }
     }
 
-    suspend fun analyzeBodyPhoto(jpegBytes: ByteArray) {
+    suspend fun analyzeBodyPhoto(
+        jpegBytes: ByteArray,
+        allowPromptUnlock: Boolean = false
+    ) {
         val current = _state.value
         if (AppLockController.requiresBodyAnalysisAuth(current.lockMode, current.isSessionUnlocked)) {
-            _state.update { it.copy(errorMessage = "Bitte entsperre zuerst den Bereich KI-Bodyanalyse.") }
-            return
+            if (!allowPromptUnlock) {
+                _state.update { it.copy(errorMessage = "Bitte entsperre zuerst den Bereich KI-Bodyanalyse.") }
+                return
+            }
+            val unlocked = unlockBodyAnalysisWithBiometrics()
+            if (!unlocked) {
+                _state.update { it.copy(errorMessage = "Bodyanalyse abgebrochen – biometrische Entsperrung erforderlich.") }
+                return
+            }
         }
+        val activeState = _state.value
         if (jpegBytes.isEmpty()) {
             _state.update { it.copy(errorMessage = "Foto konnte nicht geladen werden.") }
             return
         }
         _state.update { it.copy(isRunningBodyAnalysis = true, errorMessage = null) }
         try {
-            val profile = current.profile
+            val profile = activeState.profile
             val goalDe = goalLabelDe(profile?.goal ?: GoalType.MAINTAIN)
             val sexDe = if (profile?.sex == Sex.FEMALE) "Weiblich" else "Männlich"
             when (val res = fitnessAiPort.analyzeBodyPhoto(jpegBytes, goalDe, sexDe)) {
@@ -1913,6 +1948,10 @@ class FitStudyRootStateHolder(
     }
 
     suspend fun deleteBodyAnalysis(id: Long) {
+        if (AppLockController.requiresBodyAnalysisAuth(_state.value.lockMode, _state.value.isSessionUnlocked)) {
+            _state.update { it.copy(errorMessage = "Bitte entsperre zuerst den Bereich KI-Bodyanalyse.") }
+            return
+        }
         analyticsRepository.deleteBodyAnalysis(id)
         refreshAnalytics()
         _state.update { it.copy(statusMessage = "Bodyanalyse gelöscht.") }

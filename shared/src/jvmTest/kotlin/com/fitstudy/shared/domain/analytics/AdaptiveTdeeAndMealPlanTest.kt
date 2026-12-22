@@ -136,6 +136,19 @@ class AdaptiveTdeeAndMealPlanTest {
         )
         val teenEval = AdaptiveTdeeEngine.evaluate(teenFemale, today, teenWeights, teenCals) as AdaptiveTdeeEvaluation.Ready
         assertTrue(teenEval.recommendedTargetKcal >= 1500, "Teen female floor violated: ${teenEval.recommendedTargetKcal}")
+
+        // Non-flat weight loss: losing 0.7 kg/week (0.1 kg/day) across 14 daily weigh-ins at 2000 kcal/day
+        // True energy deficit is 770 kcal/day -> estimated TDEE must be ~2770 kcal/day (not underestimated by 50%)
+        val lossCals = (13 downTo 0).map { DailyCaloriePoint(today.minus(DatePeriod(days = it)), 2000) }
+        val lossWeights = (13 downTo 0).map { daysAgo ->
+            val dayNum = 13 - daysAgo
+            DailyWeightPoint(today.minus(DatePeriod(days = daysAgo)), 82.0 - dayNum * 0.1)
+        }
+        val lossEval = AdaptiveTdeeEngine.evaluate(adultMale, today, lossWeights, lossCals) as AdaptiveTdeeEvaluation.Ready
+        assertTrue(
+            lossEval.estimatedTdeeKcal in 2690..2850,
+            "Expected estimated TDEE near 2770 kcal/day, got ${lossEval.estimatedTdeeKcal} (weeklyDelta=${lossEval.weeklyWeightDeltaKg})"
+        )
     }
 
     @Test

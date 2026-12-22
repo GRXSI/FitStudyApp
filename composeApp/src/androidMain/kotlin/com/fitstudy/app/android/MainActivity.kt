@@ -8,6 +8,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -45,6 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -283,7 +286,9 @@ class MainActivity : FragmentActivity() {
                     stateHolder.reportError("Bodyanalyse-Foto konnte nicht verarbeitet werden.")
                     return@launch
                 }
-                stateHolder.analyzeBodyPhoto(compressed)
+                withContext(Dispatchers.Main) {
+                    stateHolder.analyzeBodyPhoto(compressed, allowPromptUnlock = true)
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (err: Exception) {
@@ -308,7 +313,9 @@ class MainActivity : FragmentActivity() {
                     stateHolder.reportError("Ausgewähltes Bild konnte nicht geladen werden.")
                     return@launch
                 }
-                stateHolder.analyzeBodyPhoto(compressed)
+                withContext(Dispatchers.Main) {
+                    stateHolder.analyzeBodyPhoto(compressed, allowPromptUnlock = true)
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (err: Exception) {
@@ -325,6 +332,13 @@ class MainActivity : FragmentActivity() {
         pendingAiFoodFilePath = savedInstanceState?.getString(KEY_PENDING_AI_FOOD_PATH)
         pendingAiBodyFilePath = savedInstanceState?.getString(KEY_PENDING_AI_BODY_PATH)
         pendingAiFoodHint = savedInstanceState?.getString(KEY_PENDING_AI_FOOD_HINT)
+
+        if (savedInstanceState == null) {
+            val exportsDir = File(cacheDir, EXPORTS_DIR_NAME)
+            listOf(SCAN_TEMP_FILE_NAME, AI_FOOD_TEMP_FILE_NAME, AI_BODY_TEMP_FILE_NAME).forEach { name ->
+                runCatching { File(exportsDir, name).delete() }
+            }
+        }
 
         val koin = GlobalContext.getOrNull() ?: startKoin {
             modules(
@@ -695,23 +709,44 @@ class MainActivity : FragmentActivity() {
         }
         val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
         val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts) ?: return null
+        val rotationDegrees = runCatching {
+            val exif = ExifInterface(ByteArrayInputStream(rawBytes))
+            when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+        }.getOrDefault(0f)
+
+        var rotated: Bitmap? = null
         var scaled: Bitmap? = null
         return try {
-            val longest = max(decoded.width, decoded.height)
-            val target = if (longest > maxEdgePx) {
-                val ratio = maxEdgePx.toFloat() / longest.toFloat()
-                val nw = (decoded.width * ratio).roundToInt().coerceAtLeast(1)
-                val nh = (decoded.height * ratio).roundToInt().coerceAtLeast(1)
-                Bitmap.createScaledBitmap(decoded, nw, nh, true).also { scaled = it }
+            val oriented = if (rotationDegrees != 0f) {
+                val matrix = Matrix().apply { postRotate(rotationDegrees) }
+                Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+                    .also { rotated = it }
             } else {
                 decoded
+            }
+            val longest = max(oriented.width, oriented.height)
+            val target = if (longest > maxEdgePx) {
+                val ratio = maxEdgePx.toFloat() / longest.toFloat()
+                val nw = (oriented.width * ratio).roundToInt().coerceAtLeast(1)
+                val nh = (oriented.height * ratio).roundToInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(oriented, nw, nh, true).also { scaled = it }
+            } else {
+                oriented
             }
             val out = ByteArrayOutputStream()
             target.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)
             out.toByteArray()
         } finally {
-            if (scaled != null && scaled !== decoded) {
+            if (scaled != null && scaled !== rotated && scaled !== decoded) {
                 scaled?.recycle()
+            }
+            if (rotated != null && rotated !== decoded) {
+                rotated?.recycle()
             }
             decoded.recycle()
         }

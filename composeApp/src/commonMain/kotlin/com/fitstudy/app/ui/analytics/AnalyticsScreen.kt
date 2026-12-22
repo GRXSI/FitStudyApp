@@ -214,6 +214,15 @@ fun AnalyticsScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
+                            if (uiState.profile?.adaptiveKcalOverride != null) {
+                                OutlinedButton(
+                                    onClick = onResetAdaptiveTarget,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("Aktives adaptives Ziel zurücksetzen")
+                                }
+                            }
                         }
 
                         null -> {
@@ -474,6 +483,7 @@ fun AnalyticsScreen(
                             "Günstig 150g Eiweiß am Tag?"
                         ).forEach { quick ->
                             FilterChip(
+                                enabled = !uiState.isSendingCoachMessage,
                                 selected = false,
                                 onClick = { onSendCoachMessage(quick) },
                                 label = { Text(quick) }

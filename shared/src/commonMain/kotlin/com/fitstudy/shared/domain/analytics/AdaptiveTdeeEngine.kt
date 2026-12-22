@@ -93,10 +93,15 @@ object AdaptiveTdeeEngine {
 
         val avgDailyKcal = validCals.map { it.kcal }.average().roundToInt()
         val half = (validWeights.size / 2).coerceAtLeast(1)
-        val startSmoothed = validWeights.take(half).map { it.weightKg }.average()
-        val endSmoothed = validWeights.takeLast(half).map { it.weightKg }.average()
+        val firstHalf = validWeights.take(half)
+        val lastHalf = validWeights.takeLast(half)
+        val startSmoothed = firstHalf.map { it.weightKg }.average()
+        val endSmoothed = lastHalf.map { it.weightKg }.average()
+        val startMidDay = firstHalf.map { it.date.toEpochDays().toDouble() }.average()
+        val endMidDay = lastHalf.map { it.date.toEpochDays().toDouble() }.average()
+        val centroidSpanDays = (endMidDay - startMidDay).coerceAtLeast(1.0)
         val rawDeltaKg = endSmoothed - startSmoothed
-        val weeklyDeltaKg = rawDeltaKg / (spanDays.toDouble() / 7.0)
+        val weeklyDeltaKg = rawDeltaKg / (centroidSpanDays / 7.0)
 
         // Energy balance: Intake - TDEE = (weeklyDeltaKg * 7700) / 7  =>  TDEE = Intake - dailySurplus
         val dailyEnergyBalance = (weeklyDeltaKg * KCAL_PER_KG_BODY_WEIGHT) / 7.0

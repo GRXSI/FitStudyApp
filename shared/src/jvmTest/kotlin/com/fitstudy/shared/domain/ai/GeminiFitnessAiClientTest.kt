@@ -132,4 +132,51 @@ class GeminiFitnessAiClientTest {
         assertTrue(sharePrompt.contains("Push / Pull / Legs"))
         assertTrue(!sharePrompt.contains("private_vault"))
     }
+
+    @Test
+    fun geminiInteractionsSteps_filtersOnlyModelOutputTextIgnoringUserInputAndThought() = runTest {
+        val store = InMemoryAiConfigStore(
+            initialProvider = AiProviderKind.GEMINI,
+            initialKeys = mapOf(AiProviderKind.GEMINI to "AIza-test-key")
+        )
+        val stepsResponse = """
+            {
+              "steps": [
+                {
+                  "type": "user_input",
+                  "content": [
+                    { "type": "text", "text": "Antworte als JSON: {\"dishName\":\"EXAMPLE_SHOULD_NOT_PARSE\"}" }
+                  ]
+                },
+                {
+                  "type": "thought",
+                  "content": [
+                    { "type": "thought", "text": "Thinking about calories {not valid json}" }
+                  ]
+                },
+                {
+                  "type": "model_output",
+                  "content": [
+                    { "type": "thought", "text": "Internal reasoning" },
+                    {
+                      "type": "text",
+                      "text": "{\"dishName\":\"Fattoush mit gegrilltem Hähnchen\",\"cuisineTag\":\"Syrisch\",\"components\":[],\"totalKcal\":430,\"proteinG\":41.0,\"carbsG\":28.0,\"fatG\":15.0,\"fiberG\":7.0,\"qualityScore\":92,\"verdictDe\":\"Super frisch\",\"tipsDe\":[]}"
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val client = GeminiFitnessAiClient(
+            configStore = store,
+            httpExecutor = AiHttpExecutor { _, _, _ -> AiHttpResponse(200, stepsResponse) }
+        )
+        val result = client.analyzeFoodText("Fattoush mit Hähnchen", "Abnehmen")
+        assertTrue(result is AiResult.Success, "Expected success from steps model_output, got $result")
+        val data = (result as AiResult.Success).data
+        assertEquals("Fattoush mit gegrilltem Hähnchen", data.dishName)
+        assertEquals(430, data.totalKcal)
+        assertEquals(92, data.qualityScore)
+    }
 }

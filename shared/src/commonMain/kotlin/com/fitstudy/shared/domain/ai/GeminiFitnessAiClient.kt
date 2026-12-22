@@ -432,14 +432,24 @@ class GeminiFitnessAiClient(
             ?: (root["outputs"] as? JsonArray)
                 ?.mapNotNull { elem ->
                     val obj = elem as? JsonObject ?: return@mapNotNull null
+                    val blockType = (obj["type"] as? JsonPrimitive)?.contentOrNull
+                    if (blockType != null && blockType != "text") return@mapNotNull null
                     (obj["text"] as? JsonPrimitive)?.contentOrNull
                 }
                 ?.joinToString("\n")
                 ?.takeIf { it.isNotBlank() }
             ?: (root["steps"] as? JsonArray)
                 ?.flatMap { step ->
-                    val content = (step as? JsonObject)?.get("content") as? JsonArray ?: return@flatMap emptyList()
-                    content.mapNotNull { c -> ((c as? JsonObject)?.get("text") as? JsonPrimitive)?.contentOrNull }
+                    val stepObj = step as? JsonObject ?: return@flatMap emptyList()
+                    val stepType = (stepObj["type"] as? JsonPrimitive)?.contentOrNull
+                    if (stepType != null && stepType != "model_output") return@flatMap emptyList()
+                    val content = stepObj["content"] as? JsonArray ?: return@flatMap emptyList()
+                    content.mapNotNull { c ->
+                        val cObj = c as? JsonObject ?: return@mapNotNull null
+                        val cType = (cObj["type"] as? JsonPrimitive)?.contentOrNull
+                        if (cType != null && cType != "text") return@mapNotNull null
+                        (cObj["text"] as? JsonPrimitive)?.contentOrNull
+                    }
                 }
                 ?.joinToString("\n")
                 ?.takeIf { it.isNotBlank() }

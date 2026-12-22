@@ -2,6 +2,7 @@ package com.fitstudy.app.android
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.fitstudy.shared.ports.AiConfigStore
@@ -26,6 +27,15 @@ class AndroidKeystoreAesGcmCipher(
 ) : KeystoreSecretCipher {
 
     override fun encrypt(plainText: String): String {
+        return try {
+            encryptInternal(plainText)
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            deleteKeyAlias()
+            encryptInternal(plainText)
+        }
+    }
+
+    private fun encryptInternal(plainText: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
         val iv = cipher.iv
@@ -34,6 +44,15 @@ class AndroidKeystoreAesGcmCipher(
         iv.copyInto(combined, 0)
         encrypted.copyInto(combined, iv.size)
         return Base64.encodeToString(combined, Base64.NO_WRAP)
+    }
+
+    private fun deleteKeyAlias() {
+        runCatching {
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            if (ks.containsAlias(keyAlias)) {
+                ks.deleteEntry(keyAlias)
+            }
+        }
     }
 
     override fun decrypt(cipherText: String): String? = runCatching {

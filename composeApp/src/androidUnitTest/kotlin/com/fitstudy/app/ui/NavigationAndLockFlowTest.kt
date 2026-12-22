@@ -309,17 +309,21 @@ class NavigationAndLockFlowTest {
             stateHolder.selectTab(AppTab.ANALYTICS)
             assertFalse(stateHolder.state.value.showLockGate)
 
-            // Attempt body photo analysis while locked -> must be blocked without invoking AI
-            stateHolder.analyzeBodyPhoto(byteArrayOf(1, 2, 3))
+            // Attempt body photo analysis while locked without prompt -> blocked without invoking AI
+            stateHolder.analyzeBodyPhoto(byteArrayOf(1, 2, 3), allowPromptUnlock = false)
             assertTrue(stateHolder.state.value.bodyAnalyses.isEmpty())
             assertNotNull(stateHolder.state.value.errorMessage)
 
-            // Unlock body analysis via biometric prompt -> now analysis succeeds and persists text-only
-            assertTrue(stateHolder.unlockBodyAnalysisWithBiometrics())
+            // Returning from external camera/gallery (which backgrounded the activity) prompts unlock & succeeds
+            stateHolder.analyzeBodyPhoto(byteArrayOf(1, 2, 3), allowPromptUnlock = true)
             assertEquals(1, biometric.promptCalls)
-            stateHolder.analyzeBodyPhoto(byteArrayOf(1, 2, 3))
             assertEquals(1, stateHolder.state.value.bodyAnalyses.size)
             assertTrue(stateHolder.state.value.bodyAnalyses.first().postureNotes.contains("Schulterhaltung"))
+
+            // Backgrounding clears in-memory bodyAnalyses when BODY_ONLY lock is active
+            stateHolder.onAppBackgrounded()
+            assertTrue(stateHolder.state.value.bodyAnalyses.isEmpty())
+            assertFalse(stateHolder.state.value.isSessionUnlocked)
         } finally {
             db.close()
         }
@@ -934,16 +938,33 @@ class NavigationAndLockFlowTest {
             stateHolder.addMealPlanToShoppingList(plan.plan.id, dayIndex = 1)
             assertTrue(stateHolder.state.value.shoppingItems.isNotEmpty())
 
-            // 2. Verified Workout Program activate + start day + ephemeral swap preserves DB template + auto-advance
+            // 2. Verified Workout Program activate (preserves weeklyTrainingTarget) + start day + ephemeral swap + auto-advance
             stateHolder.refreshTraining()
             assertTrue(stateHolder.state.value.workoutPrograms.size >= 6)
             val firstProgram = stateHolder.state.value.workoutPrograms.first()
+            val secondProgram = stateHolder.state.value.workoutPrograms[1]
+            val originalWeeklyTarget = stateHolder.state.value.profile!!.weeklyTrainingTarget
             stateHolder.activateWorkoutProgram(firstProgram.id)
+            assertEquals(
+                originalWeeklyTarget,
+                stateHolder.state.value.profile?.weeklyTrainingTarget,
+                "Activating a program must keep weeklyTrainingTarget independent by default"
+            )
             val activeDetail = assertNotNull(stateHolder.state.value.activeProgramDetail)
+
+            // Starting a day from a NON-active browsed program must NOT advance the active program's day index
+            stateHolder.selectWorkoutProgram(secondProgram.id)
+            val browsedDay = assertNotNull(stateHolder.state.value.selectedProgramDetail?.days?.firstOrNull())
+            stateHolder.startProgramDayAsLiveSession(browsedDay)
+            assertTrue(stateHolder.state.value.activeWorkout!!.title.contains(secondProgram.name))
+            stateHolder.finishLiveWorkout()
+            assertEquals(0, stateHolder.state.value.profile?.activeProgramNextDayIndex)
+
             val day0 = activeDetail.days.first()
             val originalCanonical0 = day0.exercises.first().spec.exerciseCanonicalId
 
             stateHolder.startProgramDayAsLiveSession(day0)
+            assertTrue(stateHolder.state.value.activeWorkout!!.title.contains(firstProgram.name))
             val firstQueueEx = assertNotNull(stateHolder.state.value.liveSessionQueue.first().exercise)
             val swapOptions = stateHolder.findSwapCandidates(firstQueueEx.id)
             assertTrue(swapOptions.isNotEmpty(), "Expected swap candidates for ${firstQueueEx.name}")

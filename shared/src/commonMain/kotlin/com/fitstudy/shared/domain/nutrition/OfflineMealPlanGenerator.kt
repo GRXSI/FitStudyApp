@@ -95,8 +95,9 @@ object OfflineMealPlanGenerator {
         }.ifEmpty { rankedPool }
 
         val days = (1..safeDays).map { dayNum ->
-            val meals = slotWeights.mapIndexed { slotIdx, (slot, fraction) ->
+            val meals = slotWeights.mapIndexedNotNull { slotIdx, (slot, fraction) ->
                 val pool = if (slot == "FRÜHSTÜCK") breakfastPool else mainPool
+                if (pool.isEmpty()) return@mapIndexedNotNull null
                 val food = pool[(dayNum * 3 + slotIdx * 2) % pool.size]
                 val targetSlotKcal = (targetKcal * fraction).roundToInt()
                 val grams = ((targetSlotKcal.toDouble() / maxOf(50, food.kcalPer100g)) * 100.0)
@@ -131,6 +132,7 @@ object OfflineMealPlanGenerator {
     private val MEAT_OR_FISH_KEYWORDS = listOf(
         "hähnchen", "huhn", "chicken", "rind", "lamm", "fleisch", "döner", "shawarma",
         "shish", "kibbeh", "köfte", "schnitzel", "gulasch", "bolognese", "gyros",
+        "wurst", "currywurst", "lahmacun", "kusa", "kebab", "kebap", "speck", "schinken", "salami",
         "lachs", "fisch", "thunfisch", "meeresfrüchte", "paella", "sushi", "mansaf", "kabsa", "mandi", "shakriyeh", "yabrak"
     )
     private val NON_VEGAN_KEYWORDS = MEAT_OR_FISH_KEYWORDS + listOf(

@@ -80,6 +80,9 @@ fun ProfileBodyScreen(
     onSelectAiProvider: (AiProviderKind) -> Unit,
     onSaveAiConfig: (AiProviderKind, String?, String) -> Unit,
     onClearAiKey: (AiProviderKind) -> Unit,
+    onSaveCloudBackendUrl: (String) -> Unit,
+    onStartGoogleSignIn: () -> Unit,
+    onSignOutCloudAccount: () -> Unit,
     onTestAiConnection: () -> Unit,
     onExportEncryptedBackup: (String) -> Unit,
     onRestoreEncryptedBackup: (String) -> Unit,
@@ -114,6 +117,7 @@ fun ProfileBodyScreen(
     var showRestoreDialog by remember { mutableStateOf(false) }
     var photoPendingDelete by remember { mutableStateOf<ProgressPhotoEntity?>(null) }
     var aiKeyInput by remember { mutableStateOf("") }
+    var cloudUrlInput by remember(uiState.cloudBaseUrl) { mutableStateOf(uiState.cloudBaseUrl) }
     var selectedAiModel by remember(uiState.aiProvider, uiState.aiModel) { mutableStateOf(uiState.aiModel) }
 
     Column(
@@ -520,19 +524,25 @@ fun ProfileBodyScreen(
             }
         }
 
-        // KI-Einstellungen (Google Gemini & OpenAI / ChatGPT API)
+        // KI-Einstellungen (FitStudy Cloud + optional eigener Gemini & OpenAI Key)
         ProCard(accentBorder = accents.training) {
+            val isCloudMode = uiState.aiProvider == AiProviderKind.FITSTUDY_CLOUD
             SectionHeader(
-                title = "KI-Einstellungen (Gemini & ChatGPT)",
-                subtitle = if (uiState.hasApiKeyForActiveProvider) {
-                    "${uiState.aiProvider.name} verbunden · Key im Android Keystore verschlüsselt"
-                } else {
-                    "Optional für Foto-Essenserkennung, Essensplan, Bodyanalyse & KI-Coach"
+                title = "KI-Einstellungen (Cloud & Konto)",
+                subtitle = when {
+                    isCloudMode && uiState.cloudSignedInEmail != null ->
+                        "Angemeldet als ${uiState.cloudSignedInEmail} (10 Gratis-Scans/Tag)"
+                    isCloudMode ->
+                        "FitStudy Cloud · Gast-Modus (5 Gratis-Scans/Tag, kein API-Key nötig)"
+                    uiState.hasApiKeyForActiveProvider ->
+                        "${uiState.aiProvider.name} · eigener Key im Keystore verschlüsselt"
+                    else ->
+                        "Experten-Modus: eigenen Gemini- oder OpenAI-Key hinterlegen"
                 },
                 icon = FitStudyIcons.Sparkle,
                 accentColor = accents.training
             )
-            Text("KI-Anbieter", style = MaterialTheme.typography.labelLarge)
+            Text("KI-Modus", style = MaterialTheme.typography.labelLarge)
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -546,70 +556,147 @@ fun ProfileBodyScreen(
                             onSelectAiProvider(provider)
                         },
                         label = {
-                            Text(if (provider == AiProviderKind.GEMINI) "Google Gemini (Empfohlen)" else "OpenAI / ChatGPT")
+                            Text(
+                                when (provider) {
+                                    AiProviderKind.FITSTUDY_CLOUD -> "FitStudy Cloud (Empfohlen)"
+                                    AiProviderKind.GEMINI -> "Eigener Gemini Key"
+                                    AiProviderKind.OPENAI -> "Eigener OpenAI Key"
+                                }
+                            )
                         }
                     )
                 }
             }
-            Text("Modell", style = MaterialTheme.typography.labelLarge)
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                uiState.aiProvider.supportedModels.forEach { m ->
-                    FilterChip(
-                        selected = selectedAiModel == m,
-                        onClick = { selectedAiModel = m },
-                        label = { Text(m) }
-                    )
+
+            if (isCloudMode) {
+                val quota = uiState.cloudQuota
+                val quotaText = if (quota != null) {
+                    "Heutiges Kontingent: ${quota.remaining} / ${quota.limit} KI-Scans frei (${quota.tier})"
+                } else if (uiState.cloudSignedInEmail != null) {
+                    "Konto: ${uiState.cloudSignedInEmail} · bis zu 10 Gratis-Scans/Tag"
+                } else {
+                    "Gast-Start aktiv: bis zu 5 Gratis-Scans/Tag ohne Registrierung"
                 }
-            }
-            OutlinedTextField(
-                value = aiKeyInput,
-                onValueChange = { aiKeyInput = it },
-                label = {
-                    Text(
-                        if (uiState.hasApiKeyForActiveProvider) {
-                            "Neuer ${uiState.aiProvider.name}-API-Key (leer lassen zum Behalten)"
-                        } else {
-                            "${uiState.aiProvider.name}-API-Key eingeben"
-                        }
-                    )
-                },
-                visualTransformation = PasswordVisualTransformation(),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
-                    onClick = {
-                        onSaveAiConfig(uiState.aiProvider, aiKeyInput.ifBlank { null }, selectedAiModel)
-                        aiKeyInput = ""
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp)
-                ) { Text("Speichern") }
-                OutlinedButton(
-                    enabled = !uiState.isTestingAiConnection,
-                    onClick = onTestAiConnection,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    if (uiState.isTestingAiConnection) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Text("Testen")
+                Text(quotaText, style = MaterialTheme.typography.bodyMedium, color = accents.training)
+
+                if (uiState.cloudSignedInEmail == null) {
+                    Button(
+                        onClick = onStartGoogleSignIn,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Mit Google anmelden (10 Scans/Tag)", fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onSignOutCloudAccount,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Von Google abmelden (${uiState.cloudSignedInEmail})")
                     }
                 }
-            }
-            if (uiState.hasApiKeyForActiveProvider) {
-                TextButton(onClick = { onClearAiKey(uiState.aiProvider) }) {
-                    Text("Gespeicherten API-Key löschen", color = MaterialTheme.colorScheme.error)
+
+                OutlinedTextField(
+                    value = cloudUrlInput,
+                    onValueChange = { cloudUrlInput = it },
+                    label = { Text("Cloudflare Worker URL") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onSaveCloudBackendUrl(cloudUrlInput) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) { Text("URL speichern") }
+                    Button(
+                        enabled = !uiState.isTestingAiConnection,
+                        onClick = onTestAiConnection,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        if (uiState.isTestingAiConnection) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text("Verbindung testen")
+                        }
+                    }
                 }
+                Text(
+                    text = "Im FitStudy-Cloud-Modus brauchst du keinen eigenen API-Key. Deine Geräte-ID und optionale Google-Session liegen AES-256-verschlüsselt im Android Keystore.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = accents.mutedText
+                )
+            } else {
+                Text("Modell", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    uiState.aiProvider.supportedModels.forEach { m ->
+                        FilterChip(
+                            selected = selectedAiModel == m,
+                            onClick = { selectedAiModel = m },
+                            label = { Text(m) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = aiKeyInput,
+                    onValueChange = { aiKeyInput = it },
+                    label = {
+                        Text(
+                            if (uiState.hasApiKeyForActiveProvider) {
+                                "Neuer ${uiState.aiProvider.name}-API-Key (leer lassen zum Behalten)"
+                            } else {
+                                "${uiState.aiProvider.name}-API-Key eingeben"
+                            }
+                        )
+                    },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            onSaveAiConfig(uiState.aiProvider, aiKeyInput.ifBlank { null }, selectedAiModel)
+                            aiKeyInput = ""
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) { Text("Speichern") }
+                    OutlinedButton(
+                        enabled = !uiState.isTestingAiConnection,
+                        onClick = onTestAiConnection,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        if (uiState.isTestingAiConnection) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text("Testen")
+                        }
+                    }
+                }
+                if (uiState.hasApiKeyForActiveProvider) {
+                    TextButton(onClick = { onClearAiKey(uiState.aiProvider) }) {
+                        Text("Gespeicherten API-Key löschen", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                Text(
+                    text = "Experten-Option: Eigene Gemini- (aistudio.google.com) oder OpenAI-Keys bleiben AES-256-verschlüsselt im lokalen Keystore und werden niemals exportiert.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = accents.mutedText
+                )
             }
             uiState.aiConnectionStatus?.let { status ->
                 Text(
@@ -618,11 +705,6 @@ fun ProfileBodyScreen(
                     color = accents.training
                 )
             }
-            Text(
-                text = "Hinweis: Gemini AI Studio bietet einen kostenlosen Free Tier zum Testen (aistudio.google.com). Gemini Pro / ChatGPT Plus Abos sind separat von API-Keys. Dein Key bleibt AES-256-verschlüsselt im lokalen Keystore und wird niemals in Backups oder Exporte geschrieben.",
-                style = MaterialTheme.typography.labelMedium,
-                color = accents.mutedText
-            )
         }
 
         // Backup & Export
@@ -655,7 +737,7 @@ fun ProfileBodyScreen(
                 style = MaterialTheme.typography.bodyMedium
             )
             Text(
-                text = "Optionale Barcode-/Online-Suche nutzt Open Food Facts (ODbL). Optionale KI nutzt deinen eigenen Gemini- oder OpenAI-Key. FitStudy v2.0.",
+                text = "Optionale Barcode-/Online-Suche nutzt Open Food Facts (ODbL). KI läuft über FitStudy Cloud (Gast/Google) oder deinen eigenen Key. FitStudy v2.1.",
                 style = MaterialTheme.typography.labelMedium,
                 color = accents.mutedText
             )

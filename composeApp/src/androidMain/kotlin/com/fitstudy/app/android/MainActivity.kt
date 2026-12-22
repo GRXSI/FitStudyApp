@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -51,6 +52,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.util.UUID
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -353,6 +355,7 @@ class MainActivity : FragmentActivity() {
         activityHolder = koin.get()
         activityHolder.set(this)
         stateHolder = koin.get()
+        handleOAuthCallbackIntent(intent)
 
         setContent {
             val uiState by stateHolder.state.collectAsState()
@@ -433,6 +436,9 @@ class MainActivity : FragmentActivity() {
                     },
                     onShareToChatGpt = { promptText ->
                         sharePromptToChatGpt(promptText)
+                    },
+                    onStartGoogleSignIn = {
+                        launchGoogleOAuthFlow()
                     },
                     onBodyAnalysisVisibilityChanged = { visible ->
                         isViewingBodyAnalysis = visible
@@ -550,6 +556,12 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOAuthCallbackIntent(intent)
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(KEY_PENDING_EXPORT_PATH, pendingExportFilePath)
@@ -579,6 +591,42 @@ class MainActivity : FragmentActivity() {
             activityHolder.set(null)
         }
         super.onDestroy()
+    }
+
+    private fun launchGoogleOAuthFlow() {
+        val state = UUID.randomUUID().toString()
+        getSharedPreferences(OAUTH_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_PENDING_OAUTH_STATE, state)
+            .apply()
+        val url = stateHolder.buildGoogleSignInLaunchUrl(state)
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }.onFailure {
+            stateHolder.reportError("Browser für Google-Anmeldung konnte nicht geöffnet werden.")
+        }
+    }
+
+    private fun handleOAuthCallbackIntent(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme != "fitstudy" || uri.host != "auth" || uri.path != "/callback") return
+        val prefs = getSharedPreferences(OAUTH_PREFS_NAME, Context.MODE_PRIVATE)
+        val expectedState = prefs.getString(KEY_PENDING_OAUTH_STATE, null)
+        prefs.edit().remove(KEY_PENDING_OAUTH_STATE).apply()
+
+        val returnedState = uri.getQueryParameter("state")
+        val token = uri.getQueryParameter("token").orEmpty()
+        val email = uri.getQueryParameter("email").orEmpty()
+        val name = uri.getQueryParameter("name").orEmpty()
+        val tier = uri.getQueryParameter("tier").orEmpty().ifBlank { "GOOGLE" }
+
+        if (expectedState.isNullOrBlank() || returnedState != expectedState || token.isBlank() || email.isBlank()) {
+            stateHolder.reportError("Google-Anmeldung konnte nicht verifiziert werden. Bitte erneut versuchen.")
+            return
+        }
+        lifecycleScope.launch {
+            stateHolder.handleGoogleAuthCallback(token = token, email = email, name = name, tier = tier)
+        }
     }
 
     private fun sharePromptToChatGpt(promptText: String) {
@@ -785,5 +833,7 @@ class MainActivity : FragmentActivity() {
         const val KEY_PENDING_AI_FOOD_PATH = "pending_ai_food_file_path"
         const val KEY_PENDING_AI_BODY_PATH = "pending_ai_body_file_path"
         const val KEY_PENDING_AI_FOOD_HINT = "pending_ai_food_hint"
+        const val OAUTH_PREFS_NAME = "fitstudy_oauth_temp"
+        const val KEY_PENDING_OAUTH_STATE = "pending_oauth_state"
     }
 }

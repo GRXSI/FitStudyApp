@@ -8,6 +8,7 @@ import android.util.Base64
 import com.fitstudy.shared.ports.AiConfigStore
 import com.fitstudy.shared.ports.AiProviderKind
 import java.security.KeyStore
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -99,7 +100,7 @@ class AndroidAiConfigStore(
 
     override fun getProvider(): AiProviderKind {
         val raw = prefs.getString(KEY_PROVIDER, null)
-        return AiProviderKind.entries.firstOrNull { it.name == raw } ?: AiProviderKind.GEMINI
+        return AiProviderKind.entries.firstOrNull { it.name == raw } ?: AiProviderKind.FITSTUDY_CLOUD
     }
 
     override fun setProvider(provider: AiProviderKind) {
@@ -139,11 +140,57 @@ class AndroidAiConfigStore(
         prefs.getString(baseUrlPrefKey(provider), null)?.takeIf { it.isNotBlank() } ?: provider.defaultEndpoint
 
     override fun setBaseUrl(provider: AiProviderKind, url: String) {
-        val trimmed = url.trim()
+        val trimmed = url.trim().trimEnd('/')
         if (trimmed.isNotEmpty()) {
             prefs.edit().putString(baseUrlPrefKey(provider), trimmed).apply()
         }
     }
+
+    override fun getOrCreateDeviceId(): String {
+        val existing = prefs.getString(KEY_CLOUD_DEVICE_ID, null)?.trim()
+        if (!existing.isNullOrEmpty()) return existing
+        val created = UUID.randomUUID().toString()
+        prefs.edit().putString(KEY_CLOUD_DEVICE_ID, created).apply()
+        return created
+    }
+
+    override fun getCloudSessionToken(): String? {
+        val encoded = prefs.getString(KEY_CLOUD_SESSION_TOKEN, null) ?: return null
+        return cipher.decrypt(encoded)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    override fun setCloudSession(token: String, email: String, name: String, tier: String) {
+        val trimmedToken = token.trim()
+        if (trimmedToken.isEmpty()) {
+            clearCloudSession()
+            return
+        }
+        val encrypted = cipher.encrypt(trimmedToken)
+        prefs.edit()
+            .putString(KEY_CLOUD_SESSION_TOKEN, encrypted)
+            .putString(KEY_CLOUD_EMAIL, email.trim())
+            .putString(KEY_CLOUD_NAME, name.trim())
+            .putString(KEY_CLOUD_TIER, tier.trim())
+            .apply()
+    }
+
+    override fun clearCloudSession() {
+        prefs.edit()
+            .remove(KEY_CLOUD_SESSION_TOKEN)
+            .remove(KEY_CLOUD_EMAIL)
+            .remove(KEY_CLOUD_NAME)
+            .remove(KEY_CLOUD_TIER)
+            .apply()
+    }
+
+    override fun getSignedInEmail(): String? =
+        prefs.getString(KEY_CLOUD_EMAIL, null)?.trim()?.takeIf { it.isNotEmpty() }
+
+    override fun getSignedInName(): String? =
+        prefs.getString(KEY_CLOUD_NAME, null)?.trim()?.takeIf { it.isNotEmpty() }
+
+    override fun getSignedInTier(): String? =
+        prefs.getString(KEY_CLOUD_TIER, null)?.trim()?.takeIf { it.isNotEmpty() }
 
     private fun apiKeyPrefKey(provider: AiProviderKind) = "enc_api_key_${provider.name.lowercase()}"
     private fun modelPrefKey(provider: AiProviderKind) = "model_${provider.name.lowercase()}"
@@ -152,5 +199,10 @@ class AndroidAiConfigStore(
     companion object {
         const val PREFS_NAME = "fitstudy_ai_secure_prefs"
         private const val KEY_PROVIDER = "ai_provider"
+        private const val KEY_CLOUD_DEVICE_ID = "cloud_guest_device_id"
+        private const val KEY_CLOUD_SESSION_TOKEN = "enc_cloud_session_token"
+        private const val KEY_CLOUD_EMAIL = "cloud_signed_in_email"
+        private const val KEY_CLOUD_NAME = "cloud_signed_in_name"
+        private const val KEY_CLOUD_TIER = "cloud_signed_in_tier"
     }
 }

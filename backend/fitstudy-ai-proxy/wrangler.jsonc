@@ -1,0 +1,36 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "fitstudy-ai-proxy",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-27",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+  "kv_namespaces": [
+    {
+      "binding": "QUOTA_KV",
+      "id": "fitstudy-quota-kv-placeholder"
+    }
+  ],
+  "vars": {
+    "GUEST_DAILY_LIMIT": "5",
+    "GOOGLE_DAILY_LIMIT": "10",
+    "PRO_DAILY_LIMIT": "100",
+    "GEMINI_MODEL": "gemini-4-hydrogen",
+    "APP_REDIRECT_URI": "fitstudy://auth/callback"
+  }
+  // Secrets (set via `wrangler secret put`, NEVER committed to git):
+  // - GEMINI_API_KEY
+  // - SESSION_SECRET
+  // - GOOGLE_CLIENT_ID (optional, enables Google Sign-In)
+  // - GOOGLE_CLIENT_SECRET (optional, enables browser OAuth flow)
+}

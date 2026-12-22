@@ -60,6 +60,7 @@ import com.fitstudy.shared.db.FoodItemEntity
 import com.fitstudy.shared.domain.nutrition.RecipeIngredientDraft
 import com.fitstudy.shared.domain.nutrition.RecipePantryMatch
 import com.fitstudy.shared.ports.AiMealAnalysisResult
+import com.fitstudy.shared.ports.AiProviderKind
 import com.fitstudy.shared.ports.MealPlanRequest
 import kotlin.math.roundToInt
 
@@ -116,6 +117,7 @@ fun NutritionScreen(
     onGenerateMealPlan: (MealPlanRequest) -> Unit,
     onLogMealPlanItemToday: (Long) -> Unit,
     onAddMealPlanToShoppingList: (Long, Int?) -> Unit,
+    onStartGoogleSignIn: () -> Unit = {},
     onNavigateToAiSettings: () -> Unit,
     onSaveRecipe: (String, Int, List<RecipeIngredientDraft>) -> Unit,
     onUpsertPantryItem: (FoodItemEntity, Double, CanonicalUnit) -> Unit,
@@ -472,7 +474,32 @@ fun NutritionScreen(
                         icon = FitStudyIcons.CameraAi,
                         accentColor = accents.training
                     )
-                    if (!uiState.hasApiKeyForActiveProvider) {
+                    if (uiState.aiProvider == AiProviderKind.FITSTUDY_CLOUD) {
+                        val quota = uiState.cloudQuota
+                        val badgeText = when {
+                            quota != null -> "FitStudy Cloud (${quota.tier}) · Noch ${quota.remaining}/${quota.limit} Scans heute"
+                            uiState.cloudSignedInEmail != null -> "FitStudy Cloud · ${uiState.cloudSignedInEmail} (10 Scans/Tag)"
+                            else -> "FitStudy Cloud (Gast) · 5 Gratis-Scans/Tag – kein API-Key nötig"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = accents.training.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, accents.training.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(badgeText, style = MaterialTheme.typography.labelLarge, color = accents.training)
+                                if (uiState.cloudSignedInEmail == null) {
+                                    TextButton(onClick = onStartGoogleSignIn) {
+                                        Text("Mit Google anmelden → 10 Scans/Tag")
+                                    }
+                                }
+                            }
+                        }
+                    } else if (!uiState.hasApiKeyForActiveProvider) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = accents.nutrition.copy(alpha = 0.14f),

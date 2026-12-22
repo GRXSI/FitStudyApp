@@ -88,6 +88,7 @@ import com.fitstudy.shared.ports.AiResult
 import com.fitstudy.shared.ports.AiVisionPort
 import com.fitstudy.shared.ports.BackupCryptoPort
 import com.fitstudy.shared.ports.BiometricPort
+import com.fitstudy.shared.ports.CloudQuotaStatus
 import com.fitstudy.shared.ports.FileStoragePort
 import com.fitstudy.shared.ports.FitnessAiPort
 import com.fitstudy.shared.ports.InMemoryAiConfigStore
@@ -137,10 +138,14 @@ data class FitStudyUiState(
     val statusMessage: String? = null,
     val errorMessage: String? = null,
 
-    // KI-Konfiguration (Gemini & OpenAI)
-    val aiProvider: AiProviderKind = AiProviderKind.GEMINI,
-    val aiModel: String = AiProviderKind.GEMINI.defaultModel,
-    val hasApiKeyForActiveProvider: Boolean = false,
+    // KI-Konfiguration (FitStudy Cloud + optional Gemini & OpenAI)
+    val aiProvider: AiProviderKind = AiProviderKind.FITSTUDY_CLOUD,
+    val aiModel: String = AiProviderKind.FITSTUDY_CLOUD.defaultModel,
+    val hasApiKeyForActiveProvider: Boolean = true,
+    val cloudBaseUrl: String = AiProviderKind.FITSTUDY_CLOUD.defaultEndpoint,
+    val cloudSignedInEmail: String? = null,
+    val cloudSignedInName: String? = null,
+    val cloudQuota: CloudQuotaStatus? = null,
     val isTestingAiConnection: Boolean = false,
     val aiConnectionStatus: String? = null,
 
@@ -272,7 +277,10 @@ class FitStudyRootStateHolder(
             waterReminderEnabled = waterReminderStateStore.isEnabled(),
             aiProvider = aiConfigStore.getProvider(),
             aiModel = aiConfigStore.getModel(),
-            hasApiKeyForActiveProvider = !aiConfigStore.getApiKey().isNullOrBlank()
+            hasApiKeyForActiveProvider = aiConfigStore.hasActiveAiAccess(),
+            cloudBaseUrl = aiConfigStore.getBaseUrl(AiProviderKind.FITSTUDY_CLOUD),
+            cloudSignedInEmail = aiConfigStore.getSignedInEmail(),
+            cloudSignedInName = aiConfigStore.getSignedInName()
         )
     )
     val state: StateFlow<FitStudyUiState> = _state.asStateFlow()
@@ -335,7 +343,10 @@ class FitStudyRootStateHolder(
                 waterReminderEnabled = reminderEnabled,
                 aiProvider = activeProvider,
                 aiModel = aiConfigStore.getModel(activeProvider),
-                hasApiKeyForActiveProvider = !aiConfigStore.getApiKey(activeProvider).isNullOrBlank(),
+                hasApiKeyForActiveProvider = aiConfigStore.hasActiveAiAccess(activeProvider),
+                cloudBaseUrl = aiConfigStore.getBaseUrl(AiProviderKind.FITSTUDY_CLOUD),
+                cloudSignedInEmail = aiConfigStore.getSignedInEmail(),
+                cloudSignedInName = aiConfigStore.getSignedInName(),
                 workoutPrograms = programs,
                 activeProgramDetail = activeProgramDetail,
                 selectedProgramDetail = activeProgramDetail ?: current.selectedProgramDetail,
@@ -455,7 +466,7 @@ class FitStudyRootStateHolder(
         }
     }
 
-    // --- AI Provider Configuration (Gemini & OpenAI) ---
+    // --- AI Provider Configuration (FitStudy Cloud, Gemini & OpenAI) ---
 
     fun selectAiProvider(provider: AiProviderKind) {
         aiConfigStore.setProvider(provider)
@@ -463,9 +474,92 @@ class FitStudyRootStateHolder(
             it.copy(
                 aiProvider = provider,
                 aiModel = aiConfigStore.getModel(provider),
-                hasApiKeyForActiveProvider = !aiConfigStore.getApiKey(provider).isNullOrBlank(),
+                hasApiKeyForActiveProvider = aiConfigStore.hasActiveAiAccess(provider),
+                cloudBaseUrl = aiConfigStore.getBaseUrl(AiProviderKind.FITSTUDY_CLOUD),
+                cloudSignedInEmail = aiConfigStore.getSignedInEmail(),
+                cloudSignedInName = aiConfigStore.getSignedInName(),
                 aiConnectionStatus = null
             )
+        }
+    }
+
+    fun saveCloudBackendUrl(rawUrl: String) {
+        val clean = rawUrl.trim().trimEnd('/')
+        if (!clean.startsWith("https://") && !clean.startsWith("http://localhost") && !clean.startsWith("http://10.0.2.2")) {
+            _state.update {
+                it.copy(errorMessage = "Backend-URL muss mit https:// beginnen.")
+            }
+            return
+        }
+        aiConfigStore.setBaseUrl(AiProviderKind.FITSTUDY_CLOUD, clean)
+        _state.update {
+            it.copy(
+                cloudBaseUrl = aiConfigStore.getBaseUrl(AiProviderKind.FITSTUDY_CLOUD),
+                errorMessage = null,
+                statusMessage = "FitStudy Cloud-URL gespeichert."
+            )
+        }
+    }
+
+    fun buildGoogleSignInLaunchUrl(clientState: String): String {
+        val base = aiConfigStore.getBaseUrl(AiProviderKind.FITSTUDY_CLOUD).trimEnd('/')
+        return "$base/v1/auth/google/start?client_state=$clientState"
+    }
+
+    suspend fun handleGoogleAuthCallback(token: String, email: String, name: String, tier: String) {
+        try {
+            aiConfigStore.setCloudSession(token, email, name, tier)
+            aiConfigStore.setProvider(AiProviderKind.FITSTUDY_CLOUD)
+            _state.update {
+                it.copy(
+                    aiProvider = AiProviderKind.FITSTUDY_CLOUD,
+                    aiModel = aiConfigStore.getModel(AiProviderKind.FITSTUDY_CLOUD),
+                    hasApiKeyForActiveProvider = true,
+                    cloudSignedInEmail = aiConfigStore.getSignedInEmail(),
+                    cloudSignedInName = aiConfigStore.getSignedInName(),
+                    errorMessage = null,
+                    statusMessage = "Mit Google angemeldet: $email (10 Gratis-Scans/Tag)!"
+                )
+            }
+            refreshCloudQuota()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            _state.update {
+                it.copy(errorMessage = "Anmeldung konnte nicht gespeichert werden: ${e.message ?: "Unbekannter Fehler"}")
+            }
+        }
+    }
+
+    suspend fun signOutCloudAccount() {
+        aiConfigStore.clearCloudSession()
+        _state.update {
+            it.copy(
+                cloudSignedInEmail = null,
+                cloudSignedInName = null,
+                cloudQuota = null,
+                statusMessage = "Abgemeldet – du nutzt FitStudy Cloud wieder als Gast (5 Gratis-Scans/Tag)."
+            )
+        }
+        refreshCloudQuota()
+    }
+
+    suspend fun refreshCloudQuota() {
+        if (aiConfigStore.getProvider() != AiProviderKind.FITSTUDY_CLOUD) return
+        when (val res = fitnessAiPort.fetchCloudQuota()) {
+            is AiResult.Success -> _state.update {
+                it.copy(
+                    cloudQuota = res.data,
+                    cloudSignedInEmail = aiConfigStore.getSignedInEmail(),
+                    cloudSignedInName = aiConfigStore.getSignedInName()
+                )
+            }
+            is AiResult.Error -> _state.update {
+                it.copy(
+                    cloudSignedInEmail = aiConfigStore.getSignedInEmail(),
+                    cloudSignedInName = aiConfigStore.getSignedInName()
+                )
+            }
         }
     }
 
@@ -482,7 +576,7 @@ class FitStudyRootStateHolder(
                 it.copy(
                     aiProvider = provider,
                     aiModel = aiConfigStore.getModel(provider),
-                    hasApiKeyForActiveProvider = !aiConfigStore.getApiKey(provider).isNullOrBlank(),
+                    hasApiKeyForActiveProvider = aiConfigStore.hasActiveAiAccess(provider),
                     aiConnectionStatus = null,
                     errorMessage = null,
                     statusMessage = "KI-Einstellungen für ${provider.name} sicher lokal gespeichert."
@@ -501,7 +595,7 @@ class FitStudyRootStateHolder(
         aiConfigStore.clearApiKey(provider)
         _state.update {
             it.copy(
-                hasApiKeyForActiveProvider = !aiConfigStore.getApiKey(it.aiProvider).isNullOrBlank(),
+                hasApiKeyForActiveProvider = aiConfigStore.hasActiveAiAccess(it.aiProvider),
                 aiConnectionStatus = "API-Schlüssel entfernt.",
                 statusMessage = "API-Schlüssel für ${provider.name} gelöscht."
             )
@@ -515,6 +609,7 @@ class FitStudyRootStateHolder(
                 is AiResult.Success -> _state.update {
                     it.copy(
                         isTestingAiConnection = false,
+                        cloudQuota = fitnessAiPort.lastKnownQuota() ?: it.cloudQuota,
                         aiConnectionStatus = res.data,
                         statusMessage = res.data
                     )
@@ -522,6 +617,7 @@ class FitStudyRootStateHolder(
                 is AiResult.Error -> _state.update {
                     it.copy(
                         isTestingAiConnection = false,
+                        cloudQuota = fitnessAiPort.lastKnownQuota() ?: it.cloudQuota,
                         aiConnectionStatus = res.messageDe,
                         errorMessage = res.messageDe
                     )
@@ -835,6 +931,7 @@ class FitStudyRootStateHolder(
                     _state.update {
                         it.copy(
                             isAnalyzingFood = false,
+                            cloudQuota = fitnessAiPort.lastKnownQuota() ?: it.cloudQuota,
                             lastAiMealAnalysis = res.data,
                             lastAiMealSourceKind = "PHOTO",
                             statusMessage = "Erkannt: ${res.data.dishName} (${res.data.totalKcal} kcal)"
@@ -845,6 +942,7 @@ class FitStudyRootStateHolder(
                     _state.update {
                         it.copy(
                             isAnalyzingFood = false,
+                            cloudQuota = fitnessAiPort.lastKnownQuota() ?: it.cloudQuota,
                             errorMessage = res.messageDe
                         )
                     }
@@ -876,6 +974,7 @@ class FitStudyRootStateHolder(
                     _state.update {
                         it.copy(
                             isAnalyzingFood = false,
+                            cloudQuota = fitnessAiPort.lastKnownQuota() ?: it.cloudQuota,
                             lastAiMealAnalysis = res.data,
                             lastAiMealSourceKind = "TEXT",
                             statusMessage = "Analysiert: ${res.data.dishName} (${res.data.totalKcal} kcal)"
@@ -886,6 +985,7 @@ class FitStudyRootStateHolder(
                     _state.update {
                         it.copy(
                             isAnalyzingFood = false,
+                            cloudQuota = fitnessAiPort.lastKnownQuota() ?: it.cloudQuota,
                             errorMessage = res.messageDe
                         )
                     }
@@ -1922,6 +2022,7 @@ class FitStudyRootStateHolder(
                     _state.update {
                         it.copy(
                             isRunningBodyAnalysis = false,
+                            cloudQuota = fitnessAiPort.lastKnownQuota() ?: it.cloudQuota,
                             statusMessage = "KI-Bodyanalyse gespeichert (nur Text, Foto wird nicht dauerhaft gespeichert)."
                         )
                     }
@@ -1930,6 +2031,7 @@ class FitStudyRootStateHolder(
                     _state.update {
                         it.copy(
                             isRunningBodyAnalysis = false,
+                            cloudQuota = fitnessAiPort.lastKnownQuota() ?: it.cloudQuota,
                             errorMessage = res.messageDe
                         )
                     }
@@ -1979,6 +2081,7 @@ class FitStudyRootStateHolder(
                     _state.update {
                         it.copy(
                             coachMessages = analyticsRepository.listCoachMessages(),
+                            cloudQuota = fitnessAiPort.lastKnownQuota() ?: it.cloudQuota,
                             isSendingCoachMessage = false
                         )
                     }
@@ -1987,6 +2090,7 @@ class FitStudyRootStateHolder(
                     _state.update {
                         it.copy(
                             isSendingCoachMessage = false,
+                            cloudQuota = fitnessAiPort.lastKnownQuota() ?: it.cloudQuota,
                             errorMessage = res.messageDe
                         )
                     }
@@ -2060,7 +2164,10 @@ class FitStudyRootStateHolder(
                 today = today,
                 aiProvider = activeProvider,
                 aiModel = aiConfigStore.getModel(activeProvider),
-                hasApiKeyForActiveProvider = !aiConfigStore.getApiKey(activeProvider).isNullOrBlank(),
+                hasApiKeyForActiveProvider = aiConfigStore.hasActiveAiAccess(activeProvider),
+                cloudBaseUrl = aiConfigStore.getBaseUrl(AiProviderKind.FITSTUDY_CLOUD),
+                cloudSignedInEmail = aiConfigStore.getSignedInEmail(),
+                cloudSignedInName = aiConfigStore.getSignedInName(),
                 measurements = measurements,
                 recentSleep = sleepHistory,
                 sleepDebtSummary = sleepDebt,

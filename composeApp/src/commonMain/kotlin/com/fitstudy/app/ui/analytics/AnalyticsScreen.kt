@@ -48,6 +48,7 @@ import com.fitstudy.app.ui.components.formatOneDecimalDe
 import com.fitstudy.app.ui.theme.fitStudyAccents
 import com.fitstudy.shared.domain.analytics.AdaptiveTdeeEvaluation
 import com.fitstudy.shared.domain.security.AppLockController
+import com.fitstudy.shared.ports.AiProviderKind
 
 private enum class AnalyticsSection(val labelDe: String) {
     CHECKIN_TDEE("Check-in & TDEE"),
@@ -73,6 +74,7 @@ fun AnalyticsScreen(
     onSendCoachMessage: (String) -> Unit,
     onClearCoachChat: () -> Unit,
     onShareToChatGpt: () -> Unit,
+    onStartGoogleSignIn: () -> Unit = {},
     onNavigateToAiSettings: () -> Unit,
     onBodyAnalysisVisibilityChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
@@ -322,7 +324,25 @@ fun AnalyticsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = accents.mutedText
                         )
-                        if (!uiState.hasApiKeyForActiveProvider) {
+                        if (uiState.aiProvider == AiProviderKind.FITSTUDY_CLOUD) {
+                            val quota = uiState.cloudQuota
+                            val label = quota?.let { "FitStudy Cloud · Noch ${it.remaining}/${it.limit} Scans heute" }
+                                ?: if (uiState.cloudSignedInEmail != null) {
+                                    "FitStudy Cloud · ${uiState.cloudSignedInEmail} (10 Scans/Tag)"
+                                } else {
+                                    "FitStudy Cloud (Gast) · 5 Gratis-Scans/Tag"
+                                }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(label, style = MaterialTheme.typography.labelMedium, color = accents.training, modifier = Modifier.weight(1f))
+                                if (uiState.cloudSignedInEmail == null) {
+                                    TextButton(onClick = onStartGoogleSignIn) { Text("Google-Login") }
+                                }
+                            }
+                        } else if (!uiState.hasApiKeyForActiveProvider) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = accents.nutrition.copy(alpha = 0.14f),
@@ -461,7 +481,15 @@ fun AnalyticsScreen(
                         } else null
                     )
 
-                    if (!uiState.hasApiKeyForActiveProvider) {
+                    if (uiState.aiProvider == AiProviderKind.FITSTUDY_CLOUD) {
+                        val quota = uiState.cloudQuota
+                        Text(
+                            text = quota?.let { "FitStudy Cloud · Noch ${it.remaining}/${it.limit} Anfragen heute" }
+                                ?: "FitStudy Cloud aktiv – kein eigener API-Key nötig.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = accents.training
+                        )
+                    } else if (!uiState.hasApiKeyForActiveProvider) {
                         Text(
                             text = "Für Antworten direkt in der App hinterlege einen Gemini- oder OpenAI-Key im Profil – oder nutze oben kostenlos 'An ChatGPT senden'.",
                             style = MaterialTheme.typography.bodySmall,

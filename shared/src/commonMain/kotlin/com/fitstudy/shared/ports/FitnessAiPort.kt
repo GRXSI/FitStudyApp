@@ -5,10 +5,20 @@ import kotlinx.serialization.Serializable
 enum class AiErrorKind {
     MISSING_KEY,
     RATE_LIMITED_429,
+    QUOTA_EXCEEDED,
     INVALID_KEY,
     NETWORK,
     PARSE
 }
+
+@Serializable
+data class CloudQuotaStatus(
+    val tier: String = "GUEST",
+    val used: Int = 0,
+    val limit: Int = 5,
+    val remaining: Int = 5,
+    val email: String? = null
+)
 
 sealed interface AiResult<out T> {
     data class Success<T>(val data: T) : AiResult<T>
@@ -112,6 +122,9 @@ data class AiCoachTurn(
 
 interface FitnessAiPort {
     suspend fun testConnection(): AiResult<String>
+    suspend fun fetchCloudQuota(): AiResult<CloudQuotaStatus> =
+        AiResult.Error(AiErrorKind.MISSING_KEY, "Cloud-Kontingent nur im FitStudy-Cloud-Modus verfügbar.")
+    fun lastKnownQuota(): CloudQuotaStatus? = null
     suspend fun analyzeFoodPhoto(
         jpegBytes: ByteArray,
         hintText: String? = null,

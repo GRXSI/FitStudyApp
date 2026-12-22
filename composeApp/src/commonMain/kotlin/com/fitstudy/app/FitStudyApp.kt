@@ -55,6 +55,7 @@ fun FitStudyApp(
     onCaptureBodyPhoto: () -> Unit = {},
     onPickBodyPhoto: () -> Unit = {},
     onShareToChatGpt: (String) -> Unit = {},
+    onStartGoogleSignIn: () -> Unit = {},
     onBodyAnalysisVisibilityChanged: (Boolean) -> Unit = {},
     onWaterReminderChanged: (Boolean) -> Unit = {},
     onTimerStarted: () -> Unit = {},
@@ -278,6 +279,7 @@ fun FitStudyApp(
                                 onAddMealPlanToShoppingList = { planId, dayIdx ->
                                     scope.launch { stateHolder.addMealPlanToShoppingList(planId, dayIdx) }
                                 },
+                                onStartGoogleSignIn = onStartGoogleSignIn,
                                 onNavigateToAiSettings = { stateHolder.selectTab(AppTab.PROFILE_BODY) },
                                 onSaveRecipe = { name, servings, ingredients ->
                                     scope.launch { stateHolder.saveRecipe(name, servings, ingredients) }
@@ -373,6 +375,7 @@ fun FitStudyApp(
                                 onSendCoachMessage = { text -> scope.launch { stateHolder.sendCoachChatMessage(text) } },
                                 onClearCoachChat = { scope.launch { stateHolder.clearCoachChat() } },
                                 onShareToChatGpt = { onShareToChatGpt(stateHolder.buildChatGptShareText()) },
+                                onStartGoogleSignIn = onStartGoogleSignIn,
                                 onNavigateToAiSettings = { stateHolder.selectTab(AppTab.PROFILE_BODY) },
                                 onBodyAnalysisVisibilityChanged = onBodyAnalysisVisibilityChanged
                             )
@@ -412,6 +415,9 @@ fun FitStudyApp(
                                 onSelectAiProvider = stateHolder::selectAiProvider,
                                 onSaveAiConfig = stateHolder::saveAiConfig,
                                 onClearAiKey = stateHolder::clearAiKey,
+                                onSaveCloudBackendUrl = stateHolder::saveCloudBackendUrl,
+                                onStartGoogleSignIn = onStartGoogleSignIn,
+                                onSignOutCloudAccount = { scope.launch { stateHolder.signOutCloudAccount() } },
                                 onTestAiConnection = { scope.launch { stateHolder.testAiConnection() } },
                                 onExportEncryptedBackup = onExportEncryptedBackup,
                                 onRestoreEncryptedBackup = onRestoreEncryptedBackup,

@@ -179,4 +179,67 @@ class GeminiFitnessAiClientTest {
         assertEquals(430, data.totalKcal)
         assertEquals(92, data.qualityScore)
     }
+
+    @Test
+    fun fitStudyCloudProvider_sendsGuestUuidAndBearerSessionParsesQuotaHeadersAndHandles429() = runTest {
+        val store = InMemoryAiConfigStore(
+            initialProvider = AiProviderKind.FITSTUDY_CLOUD,
+            deviceId = "550e8400-e29b-41d4-a716-446655440000"
+        )
+        store.setBaseUrl(AiProviderKind.FITSTUDY_CLOUD, "https://proxy.fitstudy.test")
+
+        var capturedUrl = ""
+        var capturedHeaders = emptyMap<String, String>()
+        val client = GeminiFitnessAiClient(
+            configStore = store,
+            httpExecutor = AiHttpExecutor { url, headers, _ ->
+                capturedUrl = url
+                capturedHeaders = headers
+                AiHttpResponse(
+                    statusCode = 200,
+                    body = """{"dishName":"Kibbeh mit Joghurt","cuisineTag":"Syrisch","components":[],"totalKcal":510,"proteinG":34.0,"carbsG":45.0,"fatG":19.0,"fiberG":5.0,"qualityScore":84,"verdictDe":"Gut","tipsDe":[]}""",
+                    headers = mapOf(
+                        "X-Quota-Used" to "1",
+                        "X-Quota-Limit" to "5",
+                        "X-Quota-Remaining" to "4",
+                        "X-Account-Tier" to "GUEST"
+                    )
+                )
+            },
+            httpGetExecutor = AiHttpGetExecutor { url, _ ->
+                if (url.endsWith("/v1/health")) {
+                    AiHttpResponse(200, """{"ok":true,"aiConfigured":true}""")
+                } else {
+                    AiHttpResponse(200, """{"quota":{"tier":"GUEST","used":1,"limit":5,"remaining":4}}""")
+                }
+            }
+        )
+
+        val foodRes = client.analyzeFoodText("1 Teller Kibbeh", "Halten")
+        assertTrue(foodRes is AiResult.Success)
+        assertEquals("https://proxy.fitstudy.test/v1/ai/food-text", capturedUrl)
+        assertEquals("550e8400-e29b-41d4-a716-446655440000", capturedHeaders["X-FitStudy-Device-Id"])
+        assertEquals(4, client.lastKnownQuota()?.remaining)
+        assertEquals("GUEST", client.lastKnownQuota()?.tier)
+
+        // Signed-in Google user switches to Authorization: Bearer token and gets 10/day quota
+        store.setCloudSession("signed.jwt.token", "ammar@example.com", "Ammar", "GOOGLE")
+        val quotaClient = GeminiFitnessAiClient(
+            configStore = store,
+            httpExecutor = AiHttpExecutor { _, headers, _ ->
+                capturedHeaders = headers
+                AiHttpResponse(
+                    statusCode = 429,
+                    body = """{"error":"QUOTA_EXCEEDED","messageDe":"Dein Tageslimit (10/10) ist erreicht."}""",
+                    headers = mapOf("X-Quota-Used" to "10", "X-Quota-Limit" to "10", "X-Quota-Remaining" to "0", "X-Account-Tier" to "GOOGLE")
+                )
+            }
+        )
+        val blocked = quotaClient.analyzeFoodText("Noch eins", "Halten")
+        assertTrue(blocked is AiResult.Error)
+        assertEquals(AiErrorKind.QUOTA_EXCEEDED, (blocked as AiResult.Error).kind)
+        assertEquals("Bearer signed.jwt.token", capturedHeaders["Authorization"])
+        assertEquals(0, quotaClient.lastKnownQuota()?.remaining)
+        assertEquals("GOOGLE", quotaClient.lastKnownQuota()?.tier)
+    }
 }

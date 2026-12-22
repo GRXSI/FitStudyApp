@@ -8,11 +8,13 @@ import com.fitstudy.shared.ports.AiErrorKind
 import com.fitstudy.shared.ports.AiMealAnalysisResult
 import com.fitstudy.shared.ports.AiProviderKind
 import com.fitstudy.shared.ports.AiResult
+import com.fitstudy.shared.ports.CloudQuotaStatus
 import com.fitstudy.shared.ports.FitnessAiPort
 import com.fitstudy.shared.ports.GeneratedMealPlan
 import com.fitstudy.shared.ports.MealPlanRequest
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -28,6 +30,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlin.io.encoding.Base64
@@ -35,25 +38,32 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 
 data class AiHttpResponse(
     val statusCode: Int,
-    val body: String
+    val body: String,
+    val headers: Map<String, String> = emptyMap()
 )
 
 fun interface AiHttpExecutor {
     suspend fun postJson(url: String, headers: Map<String, String>, jsonBody: String): AiHttpResponse
 }
 
+fun interface AiHttpGetExecutor {
+    suspend fun getJson(url: String, headers: Map<String, String>): AiHttpResponse
+}
+
 /**
- * Dual-provider KMP AI client implementing [FitnessAiPort] for both:
- * 1. Google Gemini Interactions REST API (`POST .../v1beta/interactions`, `Api-Revision: 2026-05-20`)
- * 2. OpenAI / ChatGPT Chat Completions REST API (`POST .../v1/chat/completions`)
- *
- * Swappable 1:1 to a future Play Store backend proxy by configuring `baseUrl` in [AiConfigStore].
+ * Multi-provider KMP AI client implementing [FitnessAiPort] for:
+ * 1. FitStudy Cloud Proxy (Cloudflare Workers — zero user API key required; Guest UUID or Google OAuth Bearer session)
+ * 2. Google Gemini Interactions REST API (`POST .../v1beta/interactions`, `Api-Revision: 2026-05-20`)
+ * 3. OpenAI / ChatGPT Chat Completions REST API (`POST .../v1/chat/completions`)
  */
 @OptIn(ExperimentalEncodingApi::class)
 class GeminiFitnessAiClient(
     private val configStore: AiConfigStore,
-    private val httpExecutor: AiHttpExecutor = defaultHttpExecutor()
+    private val httpExecutor: AiHttpExecutor = defaultHttpExecutor(),
+    private val httpGetExecutor: AiHttpGetExecutor = defaultGetExecutor()
 ) : FitnessAiPort {
+
+    private var cachedQuota: CloudQuotaStatus? = null
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -61,8 +71,77 @@ class GeminiFitnessAiClient(
         coerceInputValues = true
     }
 
+    override fun lastKnownQuota(): CloudQuotaStatus? = cachedQuota
+
+    override suspend fun fetchCloudQuota(): AiResult<CloudQuotaStatus> {
+        val baseUrl = configStore.getBaseUrl(AiProviderKind.FITSTUDY_CLOUD).trimEnd('/')
+        val resp = try {
+            httpGetExecutor.getJson("$baseUrl/v1/quota", buildCloudAuthHeaders())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            return AiResult.Error(AiErrorKind.NETWORK, "FitStudy Cloud aktuell nicht erreichbar (offline).")
+        }
+        extractQuotaFromHeaders(resp.headers)?.let { cachedQuota = it }
+        if (resp.statusCode == 401 && configStore.isCloudSignedIn()) {
+            configStore.clearCloudSession()
+            return AiResult.Error(AiErrorKind.INVALID_KEY, "Deine Anmeldung ist abgelaufen. Bitte melde dich neu an.")
+        }
+        if (resp.statusCode !in 200..299) {
+            val msg = extractServerErrorMessage(resp.body) ?: "Cloud-Status konnte nicht geladen werden (HTTP ${resp.statusCode})."
+            return AiResult.Error(AiErrorKind.NETWORK, msg)
+        }
+        val parsed = runCatching {
+            val root = json.parseToJsonElement(resp.body).jsonObject
+            val q = root["quota"]?.jsonObject ?: return@runCatching null
+            CloudQuotaStatus(
+                tier = (q["tier"] as? JsonPrimitive)?.contentOrNull ?: "GUEST",
+                used = (q["used"] as? JsonPrimitive)?.intOrNull ?: 0,
+                limit = (q["limit"] as? JsonPrimitive)?.intOrNull ?: 5,
+                remaining = (q["remaining"] as? JsonPrimitive)?.intOrNull ?: 5,
+                email = (q["email"] as? JsonPrimitive)?.contentOrNull ?: configStore.getSignedInEmail()
+            )
+        }.getOrNull() ?: cachedQuota
+        return if (parsed != null) {
+            cachedQuota = parsed
+            AiResult.Success(parsed)
+        } else {
+            AiResult.Error(AiErrorKind.PARSE, "Cloud-Kontingent konnte nicht gelesen werden.")
+        }
+    }
+
     override suspend fun testConnection(): AiResult<String> {
         val provider = configStore.getProvider()
+        if (provider == AiProviderKind.FITSTUDY_CLOUD) {
+            val baseUrl = configStore.getBaseUrl(AiProviderKind.FITSTUDY_CLOUD).trimEnd('/')
+            val health = try {
+                httpGetExecutor.getJson("$baseUrl/v1/health", emptyMap())
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                return AiResult.Error(
+                    AiErrorKind.NETWORK,
+                    "FitStudy Cloud ($baseUrl) ist nicht erreichbar. Prüfe Internet oder Backend-URL."
+                )
+            }
+            if (health.statusCode !in 200..299) {
+                return AiResult.Error(AiErrorKind.NETWORK, "FitStudy Cloud meldet HTTP ${health.statusCode}.")
+            }
+            val aiReady = runCatching {
+                val root = json.parseToJsonElement(health.body).jsonObject
+                (root["aiConfigured"] as? JsonPrimitive)?.contentOrNull == "true"
+            }.getOrDefault(false)
+            val quotaRes = fetchCloudQuota()
+            val quotaSummary = (quotaRes as? AiResult.Success)?.data?.let { q ->
+                val who = q.email ?: "Gast"
+                "$who · ${q.remaining}/${q.limit} Scans heute frei"
+            } ?: "Server erreichbar"
+            return if (aiReady) {
+                AiResult.Success("Verbunden mit FitStudy Cloud ($quotaSummary)")
+            } else {
+                AiResult.Success("Cloud-Server erreichbar ($quotaSummary) – GEMINI_API_KEY auf dem Server noch hinterlegen.")
+            }
+        }
         val model = configStore.getModel(provider)
         val raw = executePrompt(
             systemInstruction = "Antworte kurz auf Deutsch in maximal einem Satz.",
@@ -83,6 +162,20 @@ class GeminiFitnessAiClient(
     ): AiResult<AiMealAnalysisResult> {
         if (jpegBytes.isEmpty()) {
             return AiResult.Error(AiErrorKind.PARSE, "Kein Bild zum Analysieren vorhanden.")
+        }
+        if (configStore.getProvider() == AiProviderKind.FITSTUDY_CLOUD) {
+            val payload = buildJsonObject {
+                put("imageBase64", Base64.encode(jpegBytes))
+                hintText?.trim()?.takeIf { it.isNotEmpty() }?.let { put("hintText", it) }
+                put("userGoalDe", userGoalDe)
+            }.toString()
+            return when (val raw = executeCloudPost("/v1/ai/food-photo", payload)) {
+                is AiResult.Error -> raw
+                is AiResult.Success -> parseStructured(raw.data) { text ->
+                    val parsed = json.decodeFromString<AiMealAnalysisResult>(text)
+                    parsed.copy(qualityScore = parsed.qualityScore.coerceIn(1, 100), totalKcal = parsed.totalKcal.coerceAtLeast(0))
+                }
+            }
         }
         val extraHint = hintText?.trim()?.takeIf { it.isNotEmpty() }
             ?.let { "Zusätzlicher Hinweis des Nutzers: $it" }
@@ -128,6 +221,19 @@ class GeminiFitnessAiClient(
         if (clean.length < 2) {
             return AiResult.Error(AiErrorKind.PARSE, "Bitte beschreibe deine Mahlzeit genauer.")
         }
+        if (configStore.getProvider() == AiProviderKind.FITSTUDY_CLOUD) {
+            val payload = buildJsonObject {
+                put("description", clean)
+                put("userGoalDe", userGoalDe)
+            }.toString()
+            return when (val raw = executeCloudPost("/v1/ai/food-text", payload)) {
+                is AiResult.Error -> raw
+                is AiResult.Success -> parseStructured(raw.data) { text ->
+                    val parsed = json.decodeFromString<AiMealAnalysisResult>(text)
+                    parsed.copy(qualityScore = parsed.qualityScore.coerceIn(1, 100), totalKcal = parsed.totalKcal.coerceAtLeast(0))
+                }
+            }
+        }
         val prompt = """
             Analysiere diese Mahlzeiten-Beschreibung (kann Deutsch, Englisch, Arabisch oder Transliteration enthalten):
             "$clean"
@@ -161,6 +267,26 @@ class GeminiFitnessAiClient(
     }
 
     override suspend fun generateMealPlan(request: MealPlanRequest): AiResult<GeneratedMealPlan> {
+        if (configStore.getProvider() == AiProviderKind.FITSTUDY_CLOUD) {
+            val payload = buildJsonObject {
+                put("targetKcal", request.targetKcal)
+                put("targetProteinG", request.targetProteinG)
+                put("targetCarbsG", request.targetCarbsG)
+                put("targetFatG", request.targetFatG)
+                put("daysCount", request.daysCount)
+                put("mealsPerDay", request.mealsPerDay)
+                put("cuisines", buildJsonArray { request.cuisines.forEach { add(JsonPrimitive(it)) } })
+                put("diets", buildJsonArray { request.diets.forEach { add(JsonPrimitive(it)) } })
+                put("budgetStyle", request.budgetStyle)
+                put("exclusions", request.exclusions)
+            }.toString()
+            return when (val raw = executeCloudPost("/v1/ai/meal-plan", payload)) {
+                is AiResult.Error -> raw
+                is AiResult.Success -> parseStructured(raw.data) { text ->
+                    json.decodeFromString<GeneratedMealPlan>(text)
+                }
+            }
+        }
         val cuisinesText = request.cuisines.ifEmpty { listOf("Gemischt") }.joinToString(", ")
         val dietsText = request.diets.ifEmpty { listOf("Ausgewogen") }.joinToString(", ")
         val prompt = """
@@ -212,6 +338,22 @@ class GeminiFitnessAiClient(
         if (jpegBytes.isEmpty()) {
             return AiResult.Error(AiErrorKind.PARSE, "Kein Bild für die Bodyanalyse vorhanden.")
         }
+        if (configStore.getProvider() == AiProviderKind.FITSTUDY_CLOUD) {
+            val payload = buildJsonObject {
+                put("imageBase64", Base64.encode(jpegBytes))
+                put("userGoalDe", userGoalDe)
+                put("sexDe", sexDe)
+            }.toString()
+            return when (val raw = executeCloudPost("/v1/ai/body-analysis", payload)) {
+                is AiResult.Error -> raw
+                is AiResult.Success -> parseStructured(raw.data) { text ->
+                    val parsed = json.decodeFromString<AiBodyAnalysisResult>(text)
+                    parsed.copy(
+                        disclaimerDe = parsed.disclaimerDe.ifBlank { AiBodyAnalysisResult.DEFAULT_BODY_DISCLAIMER }
+                    )
+                }
+            }
+        }
         val prompt = """
             Analysiere dieses Fitness-Foto sachlich, respektvoll und motivierend als Sportwissenschaftler & Personal Trainer (KEIN Body-Shaming, KEINE medizinische Diagnose).
             Kontext: Ziel = $userGoalDe, Geschlecht = $sexDe.
@@ -247,6 +389,39 @@ class GeminiFitnessAiClient(
         val clean = userMessage.trim()
         if (clean.isEmpty()) {
             return AiResult.Error(AiErrorKind.PARSE, "Bitte gib eine Frage ein.")
+        }
+        if (configStore.getProvider() == AiProviderKind.FITSTUDY_CLOUD) {
+            val payload = buildJsonObject {
+                put("userMessage", clean)
+                put("context", buildJsonObject {
+                    put("goalDe", context.goalDe)
+                    put("targetKcal", context.targetKcal)
+                    put("eatenKcalToday", context.eatenKcalToday)
+                    put("burnedKcalToday", context.burnedKcalToday)
+                    put("proteinTodayG", context.proteinTodayG)
+                    put("proteinTargetG", context.proteinTargetG)
+                    put("workoutsThisWeek", context.workoutsThisWeek)
+                    put("weeklyTarget", context.weeklyTarget)
+                    put("avgSleepHours", context.avgSleepHours)
+                    context.activeProgramName?.let { put("activeProgramName", it) }
+                })
+                put("history", buildJsonArray {
+                    history.takeLast(6).forEach { turn ->
+                        add(buildJsonObject {
+                            put("role", turn.role)
+                            put("content", turn.content)
+                        })
+                    }
+                })
+            }.toString()
+            return when (val raw = executeCloudPost("/v1/ai/coach", payload)) {
+                is AiResult.Error -> raw
+                is AiResult.Success -> runCatching {
+                    val root = json.parseToJsonElement(raw.data).jsonObject
+                    (root["reply"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                }.getOrNull()?.let { AiResult.Success(it) }
+                    ?: AiResult.Error(AiErrorKind.PARSE, "Die Coach-Antwort konnte nicht gelesen werden.")
+            }
         }
         val contextBlock = buildString {
             appendLine("Aktueller Nutzer-Kontext (nur Fitness-Kennzahlen, keine Fotos):")
@@ -285,6 +460,10 @@ class GeminiFitnessAiClient(
         val endpoint = configStore.getBaseUrl(provider)
 
         val (headers, body) = when (provider) {
+            AiProviderKind.FITSTUDY_CLOUD -> return AiResult.Error(
+                AiErrorKind.NETWORK,
+                "Cloud-Aufrufe nutzen dedizierte Proxy-Endpunkte."
+            )
             AiProviderKind.GEMINI -> buildGeminiInteractionsRequest(
                 apiKey = apiKey,
                 model = model,
@@ -317,6 +496,7 @@ class GeminiFitnessAiClient(
         return when (response.statusCode) {
             in 200..299 -> {
                 val extracted = when (provider) {
+                    AiProviderKind.FITSTUDY_CLOUD -> response.body
                     AiProviderKind.GEMINI -> extractGeminiText(response.body)
                     AiProviderKind.OPENAI -> extractOpenAiText(response.body)
                 }
@@ -493,6 +673,75 @@ class GeminiFitnessAiClient(
         }
     }
 
+    private fun buildCloudAuthHeaders(): Map<String, String> {
+        val token = configStore.getCloudSessionToken()
+        return if (!token.isNullOrBlank()) {
+            mapOf(HttpHeaders.Authorization to "Bearer $token")
+        } else {
+            mapOf("X-FitStudy-Device-Id" to configStore.getOrCreateDeviceId())
+        }
+    }
+
+    private suspend fun executeCloudPost(path: String, jsonBody: String): AiResult<String> {
+        val baseUrl = configStore.getBaseUrl(AiProviderKind.FITSTUDY_CLOUD).trimEnd('/')
+        val response = try {
+            httpExecutor.postJson("$baseUrl$path", buildCloudAuthHeaders(), jsonBody)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            return AiResult.Error(
+                AiErrorKind.NETWORK,
+                "FitStudy Cloud momentan nicht erreichbar (offline oder Timeout). Offline-Weltküche & Essensplan funktionieren weiterhin!"
+            )
+        }
+        extractQuotaFromHeaders(response.headers)?.let { cachedQuota = it }
+
+        return when (response.statusCode) {
+            in 200..299 -> AiResult.Success(response.body)
+            401 -> {
+                if (configStore.isCloudSignedIn()) {
+                    configStore.clearCloudSession()
+                }
+                AiResult.Error(
+                    AiErrorKind.INVALID_KEY,
+                    extractServerErrorMessage(response.body)
+                        ?: "Deine Sitzung ist abgelaufen. Bitte erneut anmelden oder als Gast fortfahren."
+                )
+            }
+            429 -> AiResult.Error(
+                AiErrorKind.QUOTA_EXCEEDED,
+                extractServerErrorMessage(response.body)
+                    ?: "Dein Tageslimit ist heute erreicht. Melde dich mit Google an für mehr Gratis-Scans oder versuche es morgen erneut."
+            )
+            else -> AiResult.Error(
+                AiErrorKind.NETWORK,
+                extractServerErrorMessage(response.body)
+                    ?: "FitStudy Cloud Fehler (HTTP ${response.statusCode})."
+            )
+        }
+    }
+
+    private fun extractQuotaFromHeaders(headers: Map<String, String>): CloudQuotaStatus? {
+        if (headers.isEmpty()) return null
+        val lower = headers.entries.associate { it.key.lowercase() to it.value }
+        val used = lower["x-quota-used"]?.toIntOrNull() ?: return null
+        val limit = lower["x-quota-limit"]?.toIntOrNull() ?: return null
+        val remaining = lower["x-quota-remaining"]?.toIntOrNull() ?: (limit - used).coerceAtLeast(0)
+        val tier = lower["x-account-tier"] ?: if (configStore.isCloudSignedIn()) "GOOGLE" else "GUEST"
+        return CloudQuotaStatus(
+            tier = tier,
+            used = used,
+            limit = limit,
+            remaining = remaining,
+            email = configStore.getSignedInEmail()
+        )
+    }
+
+    private fun extractServerErrorMessage(rawBody: String): String? = runCatching {
+        val root = json.parseToJsonElement(rawBody).jsonObject
+        (root["messageDe"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+    }.getOrNull()
+
     companion object {
         const val GEMINI_API_REVISION = "2026-05-20"
         private const val REQUEST_TIMEOUT_MILLIS = 45_000L
@@ -520,7 +769,27 @@ class GeminiFitnessAiClient(
                     headers.forEach { (k, v) -> header(k, v) }
                     setBody(jsonBody)
                 }
-                AiHttpResponse(statusCode = resp.status.value, body = resp.bodyAsText())
+                val respHeaders = resp.headers.entries().associate { it.key to it.value.joinToString(",") }
+                AiHttpResponse(statusCode = resp.status.value, body = resp.bodyAsText(), headers = respHeaders)
+            } finally {
+                client.close()
+            }
+        }
+
+        fun defaultGetExecutor(): AiHttpGetExecutor = AiHttpGetExecutor { url, headers ->
+            val client = HttpClient {
+                install(HttpTimeout) {
+                    requestTimeoutMillis = 20_000L
+                    connectTimeoutMillis = 10_000L
+                    socketTimeoutMillis = 20_000L
+                }
+            }
+            try {
+                val resp = client.get(url) {
+                    headers.forEach { (k, v) -> header(k, v) }
+                }
+                val respHeaders = resp.headers.entries().associate { it.key to it.value.joinToString(",") }
+                AiHttpResponse(statusCode = resp.status.value, body = resp.bodyAsText(), headers = respHeaders)
             } finally {
                 client.close()
             }

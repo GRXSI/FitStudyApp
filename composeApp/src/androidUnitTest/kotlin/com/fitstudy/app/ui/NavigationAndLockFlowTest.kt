@@ -1028,6 +1028,16 @@ class NavigationAndLockFlowTest {
             assertFalse(exportedJson.contains(secretApiKey), "API key must NEVER appear in JSON export")
             assertFalse(exportedJson.contains("Stabile Haltung"), "Body analysis must NEVER appear in JSON export")
             assertFalse(exportedJson.contains("Sensible Coach-Antwort"), "Coach chat must NEVER appear in JSON export")
+
+            // 5. FitStudy Cloud Google OAuth callback stores session securely and sign-out returns to guest mode
+            stateHolder.saveCloudBackendUrl("https://fitstudy-ai-proxy.example.workers.dev")
+            assertTrue(stateHolder.buildGoogleSignInLaunchUrl("csrf123").startsWith("https://fitstudy-ai-proxy.example.workers.dev/v1/auth/google/start?client_state=csrf123"))
+            stateHolder.handleGoogleAuthCallback("signed.google.session", "ammar@example.com", "Ammar", "GOOGLE")
+            assertEquals(AiProviderKind.FITSTUDY_CLOUD, stateHolder.state.value.aiProvider)
+            assertEquals("ammar@example.com", stateHolder.state.value.cloudSignedInEmail)
+            assertFalse(stateHolder.exportAllJson().contains("signed.google.session"), "Cloud session token must NEVER appear in export")
+            stateHolder.signOutCloudAccount()
+            assertNull(stateHolder.state.value.cloudSignedInEmail)
         } finally {
             db.close()
         }

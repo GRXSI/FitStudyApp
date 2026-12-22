@@ -1,6 +1,8 @@
 package com.fitstudy.app.ios
 
+import com.fitstudy.shared.ports.AiConfigStore
 import com.fitstudy.shared.ports.AiVisionPort
+import com.fitstudy.shared.ports.InMemoryAiConfigStore
 import com.fitstudy.shared.ports.BackupCryptoPort
 import com.fitstudy.shared.ports.BiometricPort
 import com.fitstudy.shared.ports.FileStoragePort
@@ -89,3 +91,7 @@ class IosLocationPortStub : LocationPort {
 
     override suspend fun lastKnownLocation(): LocationPoint? = null
 }
+
+class IosAiConfigStoreStub(
+    private val delegate: InMemoryAiConfigStore = InMemoryAiConfigStore()
+) : AiConfigStore by delegate
